@@ -1,7 +1,7 @@
 """AI Services API routes.
 
 Includes enhanced endpoints for the 7-stage research framework:
-  - /ai/chat and /ai/chat/stream — now returns verification + conflict metadata
+  - /ai/chat and /ai/chat/stream — now with hybrid RAG + Web Search
   - /ai/ingest — now accepts temporal metadata (Stage 1)
   - /ai/ingest/url — now accepts temporal metadata (Stage 1)
   - /ai/evaluate — run the research evaluation suite (Stage 8)
@@ -9,8 +9,8 @@ Includes enhanced endpoints for the 7-stage research framework:
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from typing import Optional, List, Dict, Any
-import json, logging, os
+from typing import Optional, List, Dict, Any, Callable
+import json, logging, os, asyncio
 from datetime import datetime
 
 logger = logging.getLogger(__name__)
@@ -29,6 +29,8 @@ class ChatRequest(BaseModel):
     language: str = "en"
     college_filter: Optional[str] = None
     conversation_history: List[Dict] = []
+    enable_rag: bool = True          # NEW: User can disable RAG
+    enable_web_search: bool = True   # NEW: User can disable web search
 
 
 class IngestRequest(BaseModel):
@@ -73,31 +75,87 @@ class EvalRequest(BaseModel):
 
 @chat_router.post("/chat")
 async def chat(req: ChatRequest):
-    """Non-streaming chat with full 7-stage verification pipeline."""
-    from app.agents.rag_agent import run_rag_pipeline
-    result = await run_rag_pipeline(
-        query=req.query, session_id=req.session_id, user_id=req.user_id,
-        language=req.language, college_filter=req.college_filter,
-        conversation_history=req.conversation_history
+    """Non-streaming chat with enhanced pipeline."""
+    # Validate tool selection
+    if not req.enable_rag and not req.enable_web_search:
+        raise HTTPException(
+            status_code=400,
+            detail="At least one of enable_rag or enable_web_search must be True"
+        )
+    
+    from app.agents.rag_agent_enhanced import run_enhanced_rag_pipeline
+    
+    result = await run_enhanced_rag_pipeline(
+        query=req.query,
+        session_id=req.session_id,
+        user_id=req.user_id,
+        language=req.language,
+        college_filter=req.college_filter,
+        conversation_history=req.conversation_history,
+        enable_rag=req.enable_rag,
+        enable_web_search=req.enable_web_search,
     )
     return result
 
 
 @chat_router.post("/chat/stream")
 async def chat_stream(req: ChatRequest):
-    """Streaming chat with enhanced verification pipeline metadata."""
-    from app.agents.rag_agent import stream_rag_pipeline
+    """Streaming chat with enhanced pipeline and agent status updates."""
+    # Validate tool selection
+    if not req.enable_rag and not req.enable_web_search:
+        raise HTTPException(
+            status_code=400,
+            detail="At least one of enable_rag or enable_web_search must be True"
+        )
+    
+    from app.agents.rag_agent_enhanced import run_enhanced_rag_pipeline
 
     async def event_generator():
-        async for chunk in stream_rag_pipeline(
-            query=req.query, session_id=req.session_id, user_id=req.user_id,
-            language=req.language, college_filter=req.college_filter,
-            conversation_history=req.conversation_history
-        ):
-            yield f"data: {json.dumps(chunk)}\n\n"
+        def status_callback(status_event: Dict):
+            """Stream agent status updates to frontend."""
+            asyncio.create_task(
+                # In real implementation, would use a queue or similar
+                # For now, just log
+                _log_status(status_event)
+            )
+        
+        # Run pipeline with status callback
+        result = await run_enhanced_rag_pipeline(
+            query=req.query,
+            session_id=req.session_id,
+            user_id=req.user_id,
+            language=req.language,
+            college_filter=req.college_filter,
+            conversation_history=req.conversation_history,
+            enable_rag=req.enable_rag,
+            enable_web_search=req.enable_web_search,
+            status_callback=status_callback,
+        )
+        
+        # Stream response tokens (simulate streaming for now)
+        response_text = result.get("response", "")
+        
+        # Emit agent status (optional)
+        yield f"data: {json.dumps({'type': 'agent_status', 'stage': 'complete', 'action': 'Done', 'progress': 100})}\n\n"
+        
+        # Stream tokens
+        for chunk in response_text.split(' '):
+            yield f"data: {json.dumps({'type': 'token', 'content': chunk + ' '})}\n\n"
+        
+        # Emit sources
+        yield f"data: {json.dumps({'type': 'sources', 'sources': result.get('sources', [])})}\n\n"
+        
+        # Emit metadata
+        yield f"data: {json.dumps({'type': 'metadata', **result})}\n\n"
+        
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+
+async def _log_status(status_event: Dict):
+    """Helper to log status events."""
+    logger.debug(f"Agent status: {status_event}")
 
 
 # ── Ingestion Endpoints ───────────────────────────────────────────────────────

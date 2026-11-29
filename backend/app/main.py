@@ -14,7 +14,8 @@ from app.core.redis_client import init_redis, close_redis
 from app.api.middleware.rate_limiter import RateLimitMiddleware
 from app.api.middleware.logging_middleware import LoggingMiddleware
 from app.api.routes import (
-    auth, chat, colleges, admin, crawler, health, documents, analytics
+    auth, chat, colleges, admin, crawler, health, documents, analytics,
+    college_admin_routes, user_routes
 )
 
 logger = logging.getLogger(__name__)
@@ -62,6 +63,8 @@ app.include_router(chat.router, prefix="/api/chat", tags=["Chat"])
 app.include_router(colleges.router, prefix="/api/colleges", tags=["Colleges"])
 app.include_router(documents.router, prefix="/api/documents", tags=["Documents"])
 app.include_router(admin.router, prefix="/api/admin", tags=["Admin"])
+app.include_router(college_admin_routes.router, prefix="/api/college-admin", tags=["College Admin"])
+app.include_router(user_routes.router, prefix="/api/user", tags=["User"])
 app.include_router(crawler.router, prefix="/api/crawler", tags=["Crawler"])
 app.include_router(analytics.router, prefix="/api/analytics", tags=["Analytics"])
 

@@ -1,5 +1,6 @@
 import { useRef, useEffect, KeyboardEvent } from 'react'
 import { Send, Mic, MicOff } from 'lucide-react'
+import { WebSearchToggle } from './WebSearchToggle'
 
 interface Props {
   value: string
@@ -8,9 +9,14 @@ interface Props {
   disabled?: boolean
   language: string
   onLanguageChange: (l: string) => void
+  enableWebSearch?: boolean
+  onWebSearchToggle?: (enabled: boolean) => void
 }
 
-export function ChatInput({ value, onChange, onSend, disabled, language, onLanguageChange }: Props) {
+export function ChatInput({ 
+  value, onChange, onSend, disabled, language, onLanguageChange,
+  enableWebSearch = true, onWebSearchToggle
+}: Props) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
   // Auto-resize textarea
@@ -49,6 +55,12 @@ export function ChatInput({ value, onChange, onSend, disabled, language, onLangu
             className="flex-1 resize-none bg-transparent text-sm text-slate-800 placeholder-slate-400 focus:outline-none py-1 min-h-[36px] max-h-32"
           />
           <div className="flex items-center gap-1 shrink-0 pb-0.5">
+            {onWebSearchToggle && (
+              <WebSearchToggle 
+                enabled={enableWebSearch} 
+                onToggle={onWebSearchToggle}
+              />
+            )}
             <select
               value={language}
               onChange={e => onLanguageChange(e.target.value)}

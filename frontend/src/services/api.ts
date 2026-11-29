@@ -89,7 +89,12 @@ export const adminAPI = {
 // Streaming chat
 export function streamChat(
   payload: {
-    message: string; session_id: string; language: string; college_filter?: string | null
+    message: string;
+    session_id: string;
+    language: string;
+    college_filter?: string | null;
+    enable_rag?: boolean;        // NEW
+    enable_web_search?: boolean; // NEW
   },
   onToken: (token: string) => void,
   onSources: (sources: any[]) => void,
@@ -129,6 +134,7 @@ export function streamChat(
             const parsed = JSON.parse(data)
             if (parsed.type === 'token') onToken(parsed.content)
             else if (parsed.type === 'sources') onSources(parsed.sources)
+            else if (parsed.type === 'agent_status') onToken(`\n\n⚙️ ${parsed.action}\n\n`)  // Stream status
             else if (parsed.error) onError(parsed.error)
           } catch {}
         }

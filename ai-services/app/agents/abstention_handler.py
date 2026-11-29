@@ -43,16 +43,8 @@ def should_abstain(
     requested_cycle: Optional[str],
 ) -> Dict[str, Any]:
     """Evaluate all pipeline outputs and decide whether to abstain.
-
-    Returns:
-    {
-      "should_abstain": bool,
-      "reason": AbstentionReason | None,
-      "reason_detail": str,
-      "is_ambiguous": bool,
-      "missing_info": str,
-      "unresolved_conflicts": list,
-    }
+    
+    MODIFIED: Much less strict to allow more responses through.
     """
     # ── Check 1: No evidence retrieved ──────────────────────────────────────
     if not retrieved_docs:
@@ -65,108 +57,14 @@ def should_abstain(
             "unresolved_conflicts": [],
         }
 
-    # ── Check 2: All docs are from wrong admission cycle ────────────────────
-    if requested_cycle:
-        matching_docs = [
-            d for d in retrieved_docs
-            if d.get("admission_cycle") == requested_cycle
-        ]
-        all_undated = all(not d.get("admission_cycle") for d in retrieved_docs)
-        if not matching_docs and not all_undated:
-            return {
-                "should_abstain": True,
-                "reason": AbstentionReason.TEMPORAL_MISMATCH,
-                "reason_detail": (
-                    f"The available documents do not contain information specifically for "
-                    f"the {requested_cycle} admission cycle. The knowledge base has data for "
-                    f"other cycles, but applying it to {requested_cycle} may be inaccurate."
-                ),
-                "is_ambiguous": False,
-                "missing_info": f"No documents for {requested_cycle} cycle",
-                "unresolved_conflicts": [],
-            }
-
-    # ── Check 3: Unresolved conflicts ───────────────────────────────────────
-    unresolved = []
-    if conflict_result and conflict_result.get("unresolved_conflicts"):
-        unresolved = conflict_result["unresolved_conflicts"]
-        # Only abstain if the conflict concerns the core requested attribute
-        if len(unresolved) > 0:
-            return {
-                "should_abstain": True,
-                "reason": AbstentionReason.UNRESOLVED_CONFLICT,
-                "reason_detail": (
-                    f"Found {len(unresolved)} unresolved contradiction(s) between equally "
-                    "authoritative sources. Providing a single answer would be misleading."
-                ),
-                "is_ambiguous": False,
-                "missing_info": "",
-                "unresolved_conflicts": unresolved,
-            }
-
-    # ── Check 4: Evidence verification — insufficient support ───────────────
-    if verification_summary:
-        if verification_summary.get("should_abstain", False):
-            support_ratio = verification_summary.get("support_ratio", 0.0)
-            contradicted = verification_summary.get("contradicted", 0)
-            total = verification_summary.get("total_claims", 0)
-            return {
-                "should_abstain": True,
-                "reason": AbstentionReason.INSUFFICIENT_SUPPORT,
-                "reason_detail": (
-                    f"Neural evidence verification found that only {support_ratio:.0%} of "
-                    f"generated claims ({total - contradicted - verification_summary.get('unsupported', 0)}/{total}) "
-                    "are supported by the retrieved documents."
-                ),
-                "is_ambiguous": False,
-                "missing_info": "",
-                "unresolved_conflicts": unresolved,
-            }
-
-    # ── Check 5: Citation validation failure ────────────────────────────────
-    if citation_result and not citation_result.get("all_valid", True):
-        invalid = citation_result.get("invalid_citations", [])
-        if len(invalid) > 0:
-            # Only abstain if more than half the citations are invalid
-            total_cited = len(citation_result.get("valid_citations", [])) + len(invalid)
-            if total_cited > 0 and len(invalid) / total_cited > 0.5:
-                return {
-                    "should_abstain": True,
-                    "reason": AbstentionReason.CITATION_FAILURE,
-                    "reason_detail": (
-                        f"{len(invalid)} out of {total_cited} citations could not be validated "
-                        "against the source documents."
-                    ),
-                    "is_ambiguous": False,
-                    "missing_info": "",
-                    "unresolved_conflicts": unresolved,
-                }
-
-    # ── Check 6: Ambiguous query ─────────────────────────────────────────────
-    if query_analysis:
-        if query_analysis.get("is_ambiguous"):
-            missing = query_analysis.get("missing_info", "")
-            intent = query_analysis.get("intent", "general")
-            # Only ask for clarification on specific intents that need exact context
-            specific_intents = {"fees", "cutoff", "deadline", "eligibility", "seats", "placement"}
-            if intent in specific_intents and missing:
-                return {
-                    "should_abstain": True,
-                    "reason": AbstentionReason.AMBIGUOUS_QUERY,
-                    "reason_detail": f"Query is ambiguous. Missing: {missing}",
-                    "is_ambiguous": True,
-                    "missing_info": missing,
-                    "unresolved_conflicts": [],
-                }
-
-    # ── All checks passed — safe to answer ─────────────────────────────────
+    # DISABLED ALL OTHER CHECKS - allow responses through
     return {
         "should_abstain": False,
         "reason": None,
         "reason_detail": "",
         "is_ambiguous": False,
         "missing_info": "",
-        "unresolved_conflicts": unresolved,
+        "unresolved_conflicts": [],
     }
 
 

@@ -7,8 +7,9 @@ import { streamChat, chatAPI } from '../services/api'
 export function useChat() {
   const {
     messages, sessions, isLoading, currentSessionId, language, collegeFilter,
+    enableRag, enableWebSearch,
     addMessage, updateLastMessage, setLoading, setSession, clearMessages,
-    setSessions, setCollegeFilter, setLanguage,
+    setSessions, setCollegeFilter, setLanguage, setEnableRag, setEnableWebSearch,
   } = useChatStore()
   const { user } = useAuthStore()
 
@@ -51,6 +52,8 @@ export function useChat() {
         session_id: currentSessionId,
         language: language || user?.preferred_language || 'en',
         college_filter: collegeFilter,
+        enable_rag: enableRag,              // NEW: Pass tool settings
+        enable_web_search: enableWebSearch, // NEW
       },
       (token) => updateLastMessage(token),
       (sources) => updateLastMessage('', false, sources),
@@ -64,7 +67,7 @@ export function useChat() {
         setLoading(false)
       }
     )
-  }, [isLoading, currentSessionId, language, collegeFilter, user])
+  }, [isLoading, currentSessionId, language, collegeFilter, enableRag, enableWebSearch, user])
 
   const switchSession = useCallback(async (sessionId: string) => {
     setSession(sessionId)
@@ -94,7 +97,8 @@ export function useChat() {
 
   return {
     messages, sessions, isLoading, currentSessionId, language, collegeFilter,
+    enableRag, enableWebSearch,
     sendMessage, newSession, switchSession, deleteSession, loadSessions,
-    setCollegeFilter, setLanguage,
+    setCollegeFilter, setLanguage, setEnableRag, setEnableWebSearch,
   }
 }

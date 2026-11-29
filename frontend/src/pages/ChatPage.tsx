@@ -23,7 +23,9 @@ export default function ChatPage() {
   const navigate = useNavigate()
   const {
     messages, sessions, isLoading, currentSessionId, language,
+    enableRag, enableWebSearch,
     sendMessage, newSession, switchSession, deleteSession, loadSessions, setLanguage,
+    setEnableRag, setEnableWebSearch,
   } = useChat()
 
   useEffect(() => { loadSessions(); newSession() }, [])
@@ -56,7 +58,7 @@ export default function ChatPage() {
         <header className="bg-white border-b border-slate-200 px-6 py-3 flex items-center justify-between shrink-0">
           <div>
             <h1 className="font-semibold text-slate-900 text-sm">College Admission Assistant</h1>
-            <p className="text-xs text-slate-400">RAG-powered · Grounded in official college data</p>
+            <p className="text-xs text-slate-400">Hybrid RAG + Web Search · Grounded in college data</p>
           </div>
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1 px-2 py-1 bg-green-50 border border-green-200 rounded-full text-xs text-green-700">
@@ -80,6 +82,7 @@ export default function ChatPage() {
                   Ask me anything about engineering college admissions in Maharashtra — fees, placements, cutoffs, scholarships, and more.
                 </p>
               </div>
+              
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {QUICK_QUESTIONS.map((q) => (
                   <button
@@ -112,6 +115,8 @@ export default function ChatPage() {
           disabled={isLoading}
           language={language}
           onLanguageChange={setLanguage}
+          enableWebSearch={enableWebSearch}
+          onWebSearchToggle={setEnableWebSearch}
         />
       </main>
     </div>

@@ -30,6 +30,8 @@ class ChatRequest(BaseModel):
     language: Optional[str] = "en"
     college_filter: Optional[str] = None
     stream: bool = True
+    enable_rag: bool = True          # NEW: User can disable RAG
+    enable_web_search: bool = True   # NEW: User can disable web search
 
 
 class FeedbackRequest(BaseModel):
@@ -52,13 +54,12 @@ async def chat_message(
     conversation = await ConversationRepository.get_or_create(user_id, session_id)
     raw_history = conversation.get("messages", [])[-10:]
 
-    # Serialize history — convert datetime objects to ISO strings so httpx
-    # can JSON-encode the payload when forwarding to the AI service
+    # Serialize history
     history = []
     for msg in raw_history:
         clean = {}
         for k, v in msg.items():
-            if hasattr(v, "isoformat"):          # datetime / date
+            if hasattr(v, "isoformat"):
                 clean[k] = v.isoformat()
             elif isinstance(v, dict):
                 clean[k] = {
@@ -69,7 +70,7 @@ async def chat_message(
                 clean[k] = v
         history.append(clean)
 
-    # Prepare request for AI service
+    # Prepare request for AI service (with tool settings)
     ai_request = {
         "query": request.message,
         "session_id": session_id,
@@ -77,6 +78,8 @@ async def chat_message(
         "language": request.language or current_user.get("preferred_language", "en"),
         "college_filter": request.college_filter,
         "conversation_history": history,
+        "enable_rag": request.enable_rag,
+        "enable_web_search": request.enable_web_search,
     }
 
     # Save user message

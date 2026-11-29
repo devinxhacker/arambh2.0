@@ -31,6 +31,8 @@ interface ChatState {
   isLoading: boolean
   collegeFilter: string | null
   language: string
+  enableRag: boolean           // NEW: RAG tool toggle
+  enableWebSearch: boolean     // NEW: Web search tool toggle
   addMessage: (msg: Message) => void
   updateLastMessage: (content: string, done?: boolean, sources?: Source[]) => void
   setLoading: (v: boolean) => void
@@ -39,6 +41,8 @@ interface ChatState {
   setSessions: (sessions: Session[]) => void
   setCollegeFilter: (id: string | null) => void
   setLanguage: (lang: string) => void
+  setEnableRag: (enabled: boolean) => void             // NEW
+  setEnableWebSearch: (enabled: boolean) => void       // NEW
 }
 
 export const useChatStore = create<ChatState>((set) => ({
@@ -48,6 +52,8 @@ export const useChatStore = create<ChatState>((set) => ({
   isLoading: false,
   collegeFilter: null,
   language: 'en',
+  enableRag: true,                                     // NEW: Default enabled
+  enableWebSearch: true,                               // NEW: Default enabled
   addMessage: (msg) => set((s) => ({ messages: [...s.messages, msg] })),
   updateLastMessage: (content, done = false, sources) =>
     set((s) => {
@@ -68,4 +74,6 @@ export const useChatStore = create<ChatState>((set) => ({
   setSessions: (sessions) => set({ sessions }),
   setCollegeFilter: (id) => set({ collegeFilter: id }),
   setLanguage: (lang) => set({ language: lang }),
+  setEnableRag: (enabled) => set({ enableRag: enabled }),              // NEW
+  setEnableWebSearch: (enabled) => set({ enableWebSearch: enabled }),  // NEW
 }))

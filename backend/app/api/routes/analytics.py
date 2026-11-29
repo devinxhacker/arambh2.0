@@ -10,8 +10,8 @@ router = APIRouter()
 @router.get("/stats", dependencies=[Depends(get_current_admin)])
 async def get_stats():
     query_stats = await AnalyticsRepository.get_stats()
-    user_count = await UserRepository.count()
-    college_count = await CollegeRepository.count()
+    user_count = await UserRepository.count_total()
+    college_count = await CollegeRepository.count_total()
     top_queries = await AnalyticsRepository.get_top_queries(10)
     return {
         **query_stats,

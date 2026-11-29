@@ -1,4 +1,6 @@
 import { ThumbsUp, ThumbsDown, ExternalLink, Bot, User } from 'lucide-react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import { Message } from '../../store/chatStore'
 import { chatAPI } from '../../services/api'
 
@@ -29,12 +31,42 @@ export function MessageBubble({ message, sessionId, index }: Props) {
 
       <div className={`flex-1 min-w-0 ${isUser ? 'max-w-md' : ''}`}>
         {/* Bubble */}
-        <div className={`rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
+        <div className={`rounded-2xl px-4 py-3 text-sm leading-relaxed ${
           isUser
             ? 'bg-primary-600 text-white rounded-tr-sm'
             : 'bg-white border border-slate-200 text-slate-800 rounded-tl-sm shadow-sm'
         }`}>
-          {message.content}
+          {!isUser ? (
+            // Render markdown for assistant messages
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm]}
+              components={{
+                strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
+                em: ({ children }) => <em className="italic">{children}</em>,
+                a: ({ href, children }) => (
+                  <a href={href} target="_blank" rel="noopener noreferrer" className="text-primary-600 hover:underline">
+                    {children}
+                  </a>
+                ),
+                code: ({ children, inline }) =>
+                  inline ? (
+                    <code className="bg-slate-100 px-2 py-0.5 rounded font-mono text-xs">{children}</code>
+                  ) : (
+                    <code className="block bg-slate-100 p-2 rounded font-mono text-xs overflow-x-auto">{children}</code>
+                  ),
+                table: ({ children }) => (
+                  <table className="border-collapse w-full text-sm my-2">{children}</table>
+                ),
+                tr: ({ children }) => <tr className="border-b">{children}</tr>,
+                td: ({ children }) => <td className="border px-2 py-1">{children}</td>,
+                th: ({ children }) => <th className="border px-2 py-1 font-semibold bg-slate-50">{children}</th>,
+              }}
+            >
+              {message.content}
+            </ReactMarkdown>
+          ) : (
+            message.content
+          )}
           {message.isStreaming && !message.content && <StreamingDots />}
         </div>
 

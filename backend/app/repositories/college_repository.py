@@ -1,68 +1,100 @@
-"""College repository."""
+"""
+College Repository — CRUD operations for colleges.
+"""
+import logging
+from typing import List, Optional, Dict, Any
 from datetime import datetime
-from typing import Optional, Dict, Any, List
 from bson import ObjectId
-from app.core.database import get_collection
+from app.core.config import settings
+
+logger = logging.getLogger(__name__)
 
 
 class CollegeRepository:
-    COLLECTION = "colleges"
-
-    @classmethod
-    def _col(cls):
-        return get_collection(cls.COLLECTION)
-
-    @classmethod
-    async def create(cls, data: Dict) -> str:
-        data["created_at"] = datetime.utcnow()
-        data["updated_at"] = datetime.utcnow()
-        result = await cls._col().insert_one(data)
-        return str(result.inserted_id)
-
-    @classmethod
-    async def get_by_id(cls, college_id: str) -> Optional[Dict]:
+    """Operations on colleges collection."""
+    
+    @staticmethod
+    async def get_collection():
+        """Get colleges collection from MongoDB."""
+        from app.db import get_db
+        db = await get_db()
+        return db[settings.MONGODB_DB_NAME]["colleges"]
+    
+    @staticmethod
+    async def create(college_data: Dict[str, Any]) -> str:
+        """Create a new college."""
         try:
-            doc = await cls._col().find_one({"_id": ObjectId(college_id)})
-            if doc: doc["_id"] = str(doc["_id"])
-            return doc
-        except: return None
-
-    @classmethod
-    async def search(cls, query: str = "", filters: Dict = {}, skip=0, limit=20) -> List[Dict]:
-        match = {}
-        if query:
-            match["$text"] = {"$search": query}
-        match.update(filters)
-        cursor = cls._col().find(match).skip(skip).limit(limit)
-        results = []
-        async for doc in cursor:
-            doc["_id"] = str(doc["_id"])
-            results.append(doc)
-        return results
-
-    @classmethod
-    async def list_all(cls, skip=0, limit=50) -> List[Dict]:
-        cursor = cls._col().find({}).skip(skip).limit(limit)
-        results = []
-        async for doc in cursor:
-            doc["_id"] = str(doc["_id"])
-            results.append(doc)
-        return results
-
-    @classmethod
-    async def update(cls, college_id: str, data: Dict) -> bool:
-        data["updated_at"] = datetime.utcnow()
-        result = await cls._col().update_one(
-            {"_id": ObjectId(college_id)},
-            {"$set": data}
-        )
-        return result.modified_count > 0
-
-    @classmethod
-    async def delete(cls, college_id: str) -> bool:
-        result = await cls._col().delete_one({"_id": ObjectId(college_id)})
-        return result.deleted_count > 0
-
-    @classmethod
-    async def count(cls) -> int:
-        return await cls._col().count_documents({})
+            col = await CollegeRepository.get_collection()
+            college_data["created_at"] = datetime.utcnow()
+            result = await col.insert_one(college_data)
+            logger.info(f"College created: {result.inserted_id}")
+            return str(result.inserted_id)
+        except Exception as e:
+            logger.error(f"Failed to create college: {e}")
+            raise
+    
+    @staticmethod
+    async def get_by_id(college_id: str) -> Optional[Dict]:
+        """Get college by ID."""
+        try:
+            col = await CollegeRepository.get_collection()
+            return await col.find_one({"_id": ObjectId(college_id)})
+        except Exception as e:
+            logger.error(f"Failed to get college: {e}")
+            return None
+    
+    @staticmethod
+    async def get_all(skip: int = 0, limit: int = 50) -> List[Dict]:
+        """Get all colleges with pagination."""
+        try:
+            col = await CollegeRepository.get_collection()
+            return await col.find({}).skip(skip).limit(limit).to_list(limit)
+        except Exception as e:
+            logger.error(f"Failed to get colleges: {e}")
+            return []
+    
+    @staticmethod
+    async def search_by_name(name: str) -> Optional[Dict]:
+        """Search college by name."""
+        try:
+            col = await CollegeRepository.get_collection()
+            return await col.find_one({"name": {"$regex": name, "$options": "i"}})
+        except Exception as e:
+            logger.error(f"Failed to search college: {e}")
+            return None
+    
+    @staticmethod
+    async def update(college_id: str, update_data: Dict[str, Any]) -> bool:
+        """Update college."""
+        try:
+            col = await CollegeRepository.get_collection()
+            update_data["updated_at"] = datetime.utcnow()
+            result = await col.update_one(
+                {"_id": ObjectId(college_id)},
+                {"$set": update_data}
+            )
+            return result.modified_count > 0
+        except Exception as e:
+            logger.error(f"Failed to update college: {e}")
+            return False
+    
+    @staticmethod
+    async def delete(college_id: str) -> bool:
+        """Delete college."""
+        try:
+            col = await CollegeRepository.get_collection()
+            result = await col.delete_one({"_id": ObjectId(college_id)})
+            return result.deleted_count > 0
+        except Exception as e:
+            logger.error(f"Failed to delete college: {e}")
+            return False
+    
+    @staticmethod
+    async def count_total() -> int:
+        """Count total colleges."""
+        try:
+            col = await CollegeRepository.get_collection()
+            return await col.count_documents({})
+        except Exception as e:
+            logger.error(f"Failed to count colleges: {e}")
+            return 0

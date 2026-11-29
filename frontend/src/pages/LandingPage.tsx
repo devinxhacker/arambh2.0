@@ -1,7 +1,33 @@
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { MessageSquare, Search, FileText, BarChart2, Globe, Shield } from 'lucide-react'
+import { useState } from 'react'
+import { RequestCollegeAdminModal } from '../components/RequestCollegeAdminModal'
+import { useAuth } from '../hooks/useAuth'
 
 export default function LandingPage() {
+  const navigate = useNavigate()
+  const { user } = useAuth()
+  const [showCollegeAdminModal, setShowCollegeAdminModal] = useState(false)
+
+  const handleRequestCollegeAdmin = async (data: { college_name: string; college_details: string }) => {
+    try {
+      const response = await fetch('/api/user/request-college-admin', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${localStorage.getItem('token')}`,
+        },
+        body: JSON.stringify(data),
+      })
+      if (response.ok) {
+        alert('College admin request submitted successfully!')
+      }
+    } catch (error) {
+      console.error(error)
+      alert('Failed to submit request')
+    }
+  }
+
   const features = [
     { icon: MessageSquare, title: 'AI-Powered Chat', desc: 'Ask anything about fees, placements, cutoffs in plain language' },
     { icon: Search, title: 'Smart Search', desc: 'Hybrid semantic + keyword search across official college data' },
@@ -20,6 +46,14 @@ export default function LandingPage() {
           <span className="font-display font-bold text-xl">Arambh</span>
         </div>
         <div className="flex gap-3">
+          {user && (
+            <button
+              onClick={() => setShowCollegeAdminModal(true)}
+              className="px-4 py-2 text-sm text-white/80 hover:text-white transition-colors border border-white/20 rounded-lg hover:border-white/40"
+            >
+              Request College Admin
+            </button>
+          )}
           <Link to="/login" className="px-4 py-2 text-sm text-white/80 hover:text-white transition-colors">Login</Link>
           <Link to="/register" className="px-4 py-2 text-sm bg-saffron-500 hover:bg-saffron-600 rounded-lg font-medium transition-colors">Get Started</Link>
         </div>
@@ -65,6 +99,13 @@ export default function LandingPage() {
       <div className="border-t border-white/10 text-center py-6 text-sm text-white/40">
         Arambh — Final Year Major Project · Built with LangGraph + RAG + React
       </div>
+
+      {/* College Admin Request Modal */}
+      <RequestCollegeAdminModal
+        isOpen={showCollegeAdminModal}
+        onClose={() => setShowCollegeAdminModal(false)}
+        onSubmit={handleRequestCollegeAdmin}
+      />
     </div>
   )
 }
