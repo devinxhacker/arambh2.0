@@ -50,6 +50,17 @@
    └─────────────────┘       └───────────────────┘  └───────────────┘
 ```
 
+### Chat routing
+
+The chat pipeline handles greetings and out-of-scope prompts directly, without
+calling the LLM or retrieval tools. Admissions questions search the local
+college knowledge base first; Tavily web search is added for explicit online
+or current requests, time-sensitive facts such as cutoffs, fees, placements,
+deadlines and seat matrices, when local retrieval has no results, or when all
+matching results are from a different admission cycle. Greetings and unrelated
+prompts do not invoke search. Set `TAVILY_API_KEY` in `.env` to enable it; chat
+messages indicate when search is unavailable or returns no results.
+
 ---
 
 ## 🚀 Quick Start (Local — 5 Steps)
@@ -182,6 +193,7 @@ See `.env.example` for full reference. Key variables:
 |----------|-------------|----------|
 | `GEMINI_API_KEY` | Google Gemini (free tier) | Yes |
 | `GROQ_API_KEY` | Groq API for Llama (free) | Yes |
+| `TAVILY_API_KEY` | Tavily web search | For web search |
 | `JWT_SECRET_KEY` | Min 32 chars random string | Yes |
 | `MONGO_ROOT_PASSWORD` | MongoDB root password | Yes |
 
@@ -220,11 +232,16 @@ docker compose exec ai-services python -m app.utils.evaluation
 
 ## 🌐 Multilingual Support
 
-- **English** (default)
+- **Auto-detect** (default), **English**
 - **Hindi** (हिन्दी) — Devanagari auto-detection
 - **Marathi** (मराठी) — Marathi-specific word detection
 
-Language is auto-detected from user input and the LLM responds in the same language.
+Choose Auto to reply in the detected input language, or select English, Hindi,
+or Marathi to set the reply language. Non-English queries are translated to
+English for retrieval and query analysis. Chat supports browser speech input
+and text-to-speech where available; microphone access and supported voices
+depend on the browser and selected language. Speech recognition may use the
+browser's configured recognition service and is subject to its data practices.
 
 ---
 

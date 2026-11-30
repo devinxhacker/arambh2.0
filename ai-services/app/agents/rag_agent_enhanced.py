@@ -14,9 +14,11 @@ from langgraph.graph import StateGraph, END
 import logging
 import os
 
-from app.agents.query_agent import analyze_query
+from app.agents.query_agent import analyze_query, detect_language
+from app.agents.query_router import classify_query, should_search_web
+from app.agents.translation_agent import language_name
 from app.rag.retriever import retrieve
-from app.agents.tavily_search import tavily_web_search
+from app.agents.tavily_search import tavily_search_configured, tavily_web_search
 from app.agents.response_formatter import format_response_for_ui, inject_sources_as_footnotes
 from app.agents.semantic_memory import build_enhanced_conversation_history
 from app.agents.comparison_agent import generate_college_comparison
@@ -58,6 +60,7 @@ class RAGState(TypedDict):
 
     # Stage 1: Query Understanding
     query_analysis: Dict[str, Any]
+    request_route: str
     admission_cycle: Optional[str]
     is_comparison_query: bool
     comparison_colleges: List[str]
@@ -70,6 +73,7 @@ class RAGState(TypedDict):
     context: str
     confidence: float
     source_mix: Dict[str, int]
+    web_search_status: str
 
     # Stage 3: Conflict Detection
     conflict_result: Dict[str, Any]
@@ -117,9 +121,31 @@ async def query_understanding_node(state: RAGState) -> RAGState:
             "progress": 5
         })
     
+    route = classify_query(state["query"], state.get("conversation_history", []))
+    state["request_route"] = route
+    if route != "admissions":
+        requested_language = state.get("language", "auto")
+        detected_language = detect_language(state["query"])
+        state["language"] = (
+            requested_language
+            if requested_language in {"en", "hi", "mr"}
+            else detected_language
+        )
+        state["query_analysis"] = {"intent": route, "language": state["language"]}
+        state["admission_cycle"] = None
+        state["is_comparison_query"] = False
+        state["comparison_colleges"] = []
+        state["comparison_criteria"] = []
+        return state
+
     analysis = await analyze_query(state["query"])
     state["query_analysis"] = analysis
-    state["language"] = analysis.get("language", state.get("language", "en"))
+    requested_language = state.get("language", "auto")
+    state["language"] = (
+        requested_language
+        if requested_language in {"en", "hi", "mr"}
+        else analysis.get("language", "en")
+    )
     
     # Extract cycle
     entities = analysis.get("entities", {})
@@ -169,7 +195,7 @@ async def hybrid_retrieval_node(state: RAGState) -> RAGState:
     search_query = analysis.get("cleaned_query") or state["query"]
     admission_cycle = state.get("admission_cycle")
     
-    # Parallel fetching
+    # Search the local knowledge base first; use the web selectively below.
     rag_docs = []
     web_docs = []
     
@@ -191,7 +217,32 @@ async def hybrid_retrieval_node(state: RAGState) -> RAGState:
         except Exception as e:
             logger.warning(f"RAG retrieval failed: {e}")
     
-    if state.get("enable_web_search", ENABLE_WEB_SEARCH):
+    user_web_search_enabled = state.get("enable_web_search", True)
+    web_search_enabled = user_web_search_enabled and ENABLE_WEB_SEARCH
+    should_use_web = (
+        web_search_enabled
+        and (
+            not state.get("enable_rag", ENABLE_RAG_SEARCH)
+            or should_search_web(state["query"])
+            or not rag_docs
+            or (
+                admission_cycle
+                and rag_docs
+                and all(doc.get("temporal_status") == "cycle_mismatch" for doc in rag_docs)
+            )
+        )
+    )
+    if not user_web_search_enabled:
+        web_search_status = "disabled"
+    elif not ENABLE_WEB_SEARCH:
+        web_search_status = "feature_disabled"
+    elif not should_use_web:
+        web_search_status = "not_needed"
+    elif not tavily_search_configured():
+        logger.warning("Web search was requested but TAVILY_API_KEY is not configured")
+        web_search_status = "unavailable"
+    else:
+        web_search_status = "failed"
         try:
             if state.get("status_callback"):
                 state["status_callback"]({
@@ -205,8 +256,10 @@ async def hybrid_retrieval_node(state: RAGState) -> RAGState:
                 max_results=3,
                 enable_web_search=True,
             )
+            web_search_status = "used" if web_docs else "no_results"
         except Exception as e:
             logger.warning(f"Web search failed: {e}")
+    state["web_search_status"] = web_search_status
     
     # Merge results
     state["retrieved_docs_rag"] = rag_docs
@@ -238,6 +291,63 @@ async def hybrid_retrieval_node(state: RAGState) -> RAGState:
     }
     
     logger.info(f"Retrieved {len(rag_docs)} RAG docs + {len(web_docs)} web docs = {len(merged)} merged")
+    return state
+
+
+async def direct_response_node(state: RAGState) -> RAGState:
+    """Respond to greetings and out-of-scope prompts without invoking tools."""
+    route = state.get("request_route")
+    requested_language = state.get("language", "auto")
+    detected_language = detect_language(state["query"])
+    language = (
+        requested_language
+        if requested_language in {"en", "hi", "mr"}
+        else detected_language
+    )
+    state["language"] = language
+    query = state["query"].strip().lower()
+    if route == "identity":
+        responses = {
+            "en": "I'm Arambh, an AI assistant focused on Indian engineering and polytechnic college admissions. I can help with fees, cutoffs, placements, scholarships, branches, and admission requirements.",
+            "hi": "मैं Arambh हूँ, भारतीय इंजीनियरिंग और पॉलिटेक्निक कॉलेजों के प्रवेश पर केंद्रित एक AI सहायक। मैं फीस, कटऑफ, प्लेसमेंट, छात्रवृत्ति, शाखाओं और प्रवेश की आवश्यकताओं में मदद कर सकता हूँ।",
+            "mr": "मी Arambh आहे, भारतीय अभियांत्रिकी आणि पॉलिटेक्निक महाविद्यालयांच्या प्रवेशासाठीचा AI सहाय्यक. शुल्क, कटऑफ, प्लेसमेंट, शिष्यवृत्ती, शाखा आणि प्रवेशाच्या अटींबद्दल मी मदत करू शकतो.",
+        }
+    elif route == "small_talk":
+        responses = {
+            "en": "Hi! I can help with Indian engineering and polytechnic college admissions, including fees, cutoffs, placements, and branches. What would you like to know?",
+            "hi": "नमस्ते! मैं भारतीय इंजीनियरिंग और पॉलिटेक्निक कॉलेजों के प्रवेश, फीस, कटऑफ, प्लेसमेंट और शाखाओं के बारे में मदद कर सकता हूँ। आप क्या जानना चाहेंगे?",
+            "mr": "नमस्कार! मी भारतीय अभियांत्रिकी आणि पॉलिटेक्निक महाविद्यालयांचे प्रवेश, शुल्क, कटऑफ, प्लेसमेंट आणि शाखांबद्दल मदत करू शकतो. तुम्हाला काय जाणून घ्यायचे आहे?",
+        }
+        if query.startswith(("thank", "thx")):
+            responses = {
+                "en": "You're welcome! Let me know if you have a college admissions question.",
+                "hi": "आपका स्वागत है! कॉलेज प्रवेश से जुड़ा कोई सवाल हो तो बताइए।",
+                "mr": "आपले स्वागत आहे! महाविद्यालयीन प्रवेशाबद्दल काही प्रश्न असल्यास विचारा.",
+            }
+        elif query.startswith(("bye", "goodbye", "see you")):
+            responses = {
+                "en": "Goodbye! I'm here whenever you have a college admissions question.",
+                "hi": "अलविदा! कॉलेज प्रवेश से जुड़ा सवाल हो तो मैं मदद के लिए यहाँ हूँ।",
+                "mr": "निरोप! महाविद्यालयीन प्रवेशाबद्दल प्रश्न असल्यास मी मदतीसाठी उपलब्ध आहे.",
+            }
+        elif query.startswith("how are you"):
+            responses = {
+                "en": "I'm ready to help with Indian engineering and polytechnic college admissions. What would you like to know?",
+                "hi": "मैं भारतीय इंजीनियरिंग और पॉलिटेक्निक कॉलेजों के प्रवेश में मदद के लिए तैयार हूँ। आप क्या जानना चाहेंगे?",
+                "mr": "मी भारतीय अभियांत्रिकी आणि पॉलिटेक्निक महाविद्यालयांच्या प्रवेशाबद्दल मदत करण्यास तयार आहे. तुम्हाला काय जाणून घ्यायचे आहे?",
+            }
+    else:
+        responses = {
+            "en": "I’m Arambh, focused on Indian engineering and polytechnic college admissions. I can help with fees, cutoffs, placements, scholarships, branches, and admission requirements.",
+            "hi": "मैं Arambh हूँ और भारतीय इंजीनियरिंग तथा पॉलिटेक्निक कॉलेजों के प्रवेश पर केंद्रित हूँ। मैं फीस, कटऑफ, प्लेसमेंट, छात्रवृत्ति, शाखाओं और प्रवेश की आवश्यकताओं में मदद कर सकता हूँ।",
+            "mr": "मी Arambh आहे आणि भारतीय अभियांत्रिकी व पॉलिटेक्निक महाविद्यालयांच्या प्रवेशाबद्दल मदत करतो. शुल्क, कटऑफ, प्लेसमेंट, शिष्यवृत्ती, शाखा आणि प्रवेशाच्या अटींबद्दल विचारा.",
+        }
+    state["response"] = responses.get(language, responses["en"])
+    state["sources"] = []
+    state["confidence"] = 1.0
+    state["source_mix"] = {"rag": 0, "web": 0}
+    state["abstained"] = False
+    state["formatted_response"] = {}
     return state
 
 
@@ -394,7 +504,15 @@ async def comparison_node(state: RAGState) -> RAGState:
             criteria=state.get("comparison_criteria", []),
             admission_cycle=state.get("admission_cycle"),
             enable_rag=state.get("enable_rag", ENABLE_RAG_SEARCH),
-            enable_web_search=state.get("enable_web_search", ENABLE_WEB_SEARCH),
+            enable_web_search=(
+                state.get("enable_web_search", True)
+                and ENABLE_WEB_SEARCH
+                and (
+                    not state.get("enable_rag", ENABLE_RAG_SEARCH)
+                    or should_search_web(state["query"])
+                    or not state.get("retrieved_docs_rag")
+                )
+            ),
         )
         
         state["comparison_table"] = comparison_result.get("table_markdown")
@@ -494,7 +612,9 @@ async def evidence_grounded_generation_node(state: RAGState) -> RAGState:
         conflict_summary = "No conflicts detected."
     
     # Generate response
-    system = EVIDENCE_GROUNDED_SYSTEM_PROMPT.format(language=state.get("language", "en"))
+    system = EVIDENCE_GROUNDED_SYSTEM_PROMPT.format(
+        language=language_name(state.get("language", "en"))
+    )
     prompt = EVIDENCE_GROUNDED_PROMPT.format(
         context=state["context"],
         admission_cycle=state.get("admission_cycle") or "not specified",
@@ -646,6 +766,7 @@ def build_enhanced_rag_graph() -> StateGraph:
     
     # Register nodes
     graph.add_node("query_understanding", query_understanding_node)
+    graph.add_node("direct_response", direct_response_node)
     graph.add_node("hybrid_retrieval", hybrid_retrieval_node)
     graph.add_node("conflict_detection", conflict_detection_node)
     graph.add_node("evidence_verification", evidence_verification_node)
@@ -656,7 +777,12 @@ def build_enhanced_rag_graph() -> StateGraph:
     
     # Define edges
     graph.set_entry_point("query_understanding")
-    graph.add_edge("query_understanding", "hybrid_retrieval")
+    graph.add_conditional_edges(
+        "query_understanding",
+        lambda state: "direct" if state.get("request_route") != "admissions" else "retrieve",
+        {"direct": "direct_response", "retrieve": "hybrid_retrieval"},
+    )
+    graph.add_edge("direct_response", "response_formatting")
     graph.add_edge("hybrid_retrieval", "conflict_detection")
     graph.add_edge("conflict_detection", "evidence_verification")
     graph.add_edge("evidence_verification", "comparison")
@@ -721,6 +847,7 @@ async def run_enhanced_rag_pipeline(
         "enable_web_search": enable_web_search,
         "status_callback": status_callback,
         "query_analysis": {},
+        "request_route": "",
         "admission_cycle": None,
         "is_comparison_query": False,
         "comparison_colleges": [],
@@ -731,6 +858,7 @@ async def run_enhanced_rag_pipeline(
         "context": "",
         "confidence": 0.0,
         "source_mix": {},
+        "web_search_status": "not_needed",
         "conflict_result": {},
         "filtered_docs": [],
         "preliminary_answer": "",
@@ -759,6 +887,7 @@ async def run_enhanced_rag_pipeline(
         "sources": result.get("sources", []),
         "confidence": result.get("confidence", 0.0),
         "intent": result.get("query_analysis", {}).get("intent", "general"),
+        "route": result.get("request_route", "admissions"),
         "language": result.get("language", "en"),
         "admission_cycle": result.get("admission_cycle"),
         "abstained": result.get("abstained", False),
@@ -769,6 +898,8 @@ async def run_enhanced_rag_pipeline(
             "total_conflicts": len(result.get("conflict_result", {}).get("conflicts", [])),
         },
         "source_mix": result.get("source_mix", {}),
+        "used_web_search": result.get("source_mix", {}).get("web", 0) > 0,
+        "web_search_status": result.get("web_search_status", "not_needed"),
         "is_comparison": result.get("is_comparison_query", False),
         "has_tables": formatted_resp.get("has_tables", False),
         "has_code_blocks": formatted_resp.get("has_code_blocks", False),

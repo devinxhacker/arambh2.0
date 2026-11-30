@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, Upload, FileText, Globe } from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
+import { collegeAdminAPI } from '../services/api'
 
 export default function CollegeAdminUploadPage() {
   const { user } = useAuth()
@@ -43,25 +44,16 @@ export default function CollegeAdminUploadPage() {
         formData.append('url', url)
       }
 
-      const response = await fetch('/api/college-admin/upload-data', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
-        body: formData,
-      })
-
-      if (response.ok) {
-        setMessage('Data submitted for approval successfully!')
-        setTitle('')
-        setDescription('')
-        setFile(null)
-        setUrl('')
-        setTimeout(() => navigate('/college-admin/dashboard'), 2000)
-      } else {
-        setMessage('Failed to submit data')
-      }
+      await collegeAdminAPI.submitData(formData)
+      setMessage('Data submitted for approval successfully!')
+      setTitle('')
+      setDescription('')
+      setFile(null)
+      setUrl('')
+      setTimeout(() => navigate('/college-admin/dashboard'), 1200)
     } catch (error) {
       console.error(error)
-      setMessage('Error submitting data')
+      setMessage('Could not submit your data. Please check the details and try again.')
     } finally {
       setLoading(false)
     }
@@ -158,7 +150,7 @@ export default function CollegeAdminUploadPage() {
                   onChange={e => setFile(e.target.files?.[0] || null)}
                   className="hidden"
                   id="file-input"
-                  accept=".pdf,.doc,.docx,.ppt,.pptx"
+                  accept=".pdf,.docx,.txt,.csv"
                 />
                 <label htmlFor="file-input" className="cursor-pointer block">
                   <Upload className="w-8 h-8 text-slate-400 mx-auto mb-2" />

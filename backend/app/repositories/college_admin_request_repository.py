@@ -5,7 +5,7 @@ import logging
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 from bson import ObjectId
-from app.core.config import settings
+from app.core.database import get_collection
 
 logger = logging.getLogger(__name__)
 
@@ -16,9 +16,7 @@ class CollegeAdminRequestRepository:
     @staticmethod
     async def get_collection():
         """Get college admin requests collection."""
-        from app.db import get_db
-        db = await get_db()
-        return db[settings.MONGODB_DB_NAME]["college_admin_requests"]
+        return get_collection("college_admin_requests")
     
     @staticmethod
     async def create(request_data: Dict[str, Any]) -> str:

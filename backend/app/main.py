@@ -15,7 +15,7 @@ from app.api.middleware.rate_limiter import RateLimitMiddleware
 from app.api.middleware.logging_middleware import LoggingMiddleware
 from app.api.routes import (
     auth, chat, colleges, admin, crawler, health, documents, analytics,
-    college_admin_routes, user_routes
+    college_admin_routes, user_routes, admin_portal
 )
 
 logger = logging.getLogger(__name__)
@@ -62,6 +62,7 @@ app.include_router(auth.router, prefix="/api/auth", tags=["Authentication"])
 app.include_router(chat.router, prefix="/api/chat", tags=["Chat"])
 app.include_router(colleges.router, prefix="/api/colleges", tags=["Colleges"])
 app.include_router(documents.router, prefix="/api/documents", tags=["Documents"])
+app.include_router(admin_portal.router, prefix="/api/admin", tags=["Admin Portal"])
 app.include_router(admin.router, prefix="/api/admin", tags=["Admin"])
 app.include_router(college_admin_routes.router, prefix="/api/college-admin", tags=["College Admin"])
 app.include_router(user_routes.router, prefix="/api/user", tags=["User"])

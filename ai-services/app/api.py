@@ -6,11 +6,11 @@ Includes enhanced endpoints for the 7-stage research framework:
   - /ai/ingest/url — now accepts temporal metadata (Stage 1)
   - /ai/evaluate — run the research evaluation suite (Stage 8)
 """
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any, Callable
-import json, logging, os, asyncio
+import hmac, json, logging, os, asyncio
 from datetime import datetime
 
 logger = logging.getLogger(__name__)
@@ -52,6 +52,7 @@ class IngestUrlRequest(BaseModel):
     url: str
     college_id: Optional[str] = None
     college_name: Optional[str] = None
+    text: Optional[str] = None
     # Stage 1: Temporal metadata
     admission_cycle: Optional[str] = None
     source_type: str = "webpage"
@@ -69,6 +70,16 @@ class EvalCase(BaseModel):
 class EvalRequest(BaseModel):
     test_cases: List[EvalCase]
     college_filter: Optional[str] = None
+
+
+class IndexedPointUpdate(BaseModel):
+    text: str = Field(min_length=1, max_length=20000)
+
+
+def require_internal_admin(x_internal_token: str = Header(default="")):
+    expected_token = os.getenv("JWT_SECRET_KEY", "")
+    if not expected_token or not hmac.compare_digest(x_internal_token, expected_token):
+        raise HTTPException(status_code=403, detail="Admin access required")
 
 
 # ── Chat Endpoints ────────────────────────────────────────────────────────────
@@ -160,7 +171,7 @@ async def _log_status(status_event: Dict):
 
 # ── Ingestion Endpoints ───────────────────────────────────────────────────────
 
-@ingest_router.post("/ingest")
+@ingest_router.post("/ingest", dependencies=[Depends(require_internal_admin)])
 async def ingest_document(req: IngestRequest):
     """Ingest a document with Stage 1 temporal metadata."""
     from app.rag.ingestion import ingest_file
@@ -190,7 +201,7 @@ async def reindex(college_id: Optional[str] = None):
     return {"message": "Reindex triggered", "college_id": college_id}
 
 
-@ingest_router.post("/ingest/url")
+@ingest_router.post("/ingest/url", dependencies=[Depends(require_internal_admin)])
 async def ingest_url(req: IngestUrlRequest):
     """Ingest content from a URL with Stage 1 temporal metadata."""
     from app.rag.ingestion import ingest_url as _ingest_url
@@ -198,11 +209,49 @@ async def ingest_url(req: IngestUrlRequest):
         url=req.url,
         college_id=req.college_id,
         college_name=req.college_name,
+        text=req.text,
         admission_cycle=req.admission_cycle,
         source_type=req.source_type,
         verification_status=req.verification_status,
     )
     return result
+
+
+@ingest_router.get("/admin/points", dependencies=[Depends(require_internal_admin)])
+async def list_indexed_points(
+    limit: int = Query(100, ge=1, le=100),
+    offset: Optional[str] = None,
+    college_id: Optional[str] = None,
+):
+    from app.rag.vector_store import list_indexed_points as scroll_points
+    points, next_offset = await scroll_points(limit, offset, college_id)
+    return {"points": points, "next_offset": next_offset}
+
+
+@ingest_router.put(
+    "/admin/points/{point_id}",
+    dependencies=[Depends(require_internal_admin)],
+)
+async def update_indexed_point(point_id: str, update: IndexedPointUpdate):
+    from app.rag.vector_store import update_indexed_point as update_point
+    if not await update_point(point_id, update.text):
+        raise HTTPException(status_code=404, detail="Indexed data not found")
+    return {"message": "Indexed data updated"}
+
+
+@ingest_router.delete(
+    "/admin/sources",
+    dependencies=[Depends(require_internal_admin)],
+)
+async def delete_indexed_source(
+    source_url: Optional[str] = None,
+    source_file: Optional[str] = None,
+):
+    if bool(source_url) == bool(source_file):
+        raise HTTPException(status_code=400, detail="Provide exactly one source_url or source_file")
+    from app.rag.vector_store import delete_indexed_source as remove_source
+    deleted = await remove_source(source_url, source_file)
+    return {"deleted_points": deleted}
 
 
 # ── Evaluation Endpoint (Research Stage 8) ────────────────────────────────────

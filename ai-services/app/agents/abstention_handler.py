@@ -20,6 +20,7 @@ When abstaining, the system generates an honest, helpful response that:
 import logging
 from typing import List, Dict, Any, Optional
 from enum import Enum
+from app.agents.translation_agent import language_name
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +87,7 @@ async def generate_abstention_response(
         prompt = CLARIFICATION_PROMPT.format(
             query=query,
             missing_info=missing_info,
-            language=language,
+            language=language_name(language),
         )
     else:
         # Format conflict summaries for the prompt
@@ -104,7 +105,7 @@ async def generate_abstention_response(
             query=query,
             reason=reason_detail,
             conflicts=conflict_text or "None",
-            language=language,
+            language=language_name(language),
         )
 
     try:

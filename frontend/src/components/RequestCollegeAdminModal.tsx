@@ -10,15 +10,19 @@ interface RequestCollegeAdminModalProps {
 export function RequestCollegeAdminModal({ isOpen, onClose, onSubmit }: RequestCollegeAdminModalProps) {
   const [formData, setFormData] = useState({ college_name: '', college_details: '' })
   const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
 
   const handleSubmit = async () => {
     if (!formData.college_name || !formData.college_details) return
 
     setLoading(true)
+    setError('')
     try {
       await onSubmit(formData)
       setFormData({ college_name: '', college_details: '' })
       onClose()
+    } catch {
+      setError('We could not submit your request. Please try again.')
     } finally {
       setLoading(false)
     }
@@ -67,6 +71,7 @@ export function RequestCollegeAdminModal({ isOpen, onClose, onSubmit }: RequestC
           <p className="text-xs text-slate-500">
             Your request will be reviewed by the admin team. You'll be notified once it's been processed.
           </p>
+          {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
         </div>
 
         {/* Footer */}

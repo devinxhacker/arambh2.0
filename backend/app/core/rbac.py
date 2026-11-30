@@ -12,16 +12,22 @@ class UserRole(str, Enum):
     USER = "user"
     COLLEGE_ADMIN = "college_admin"
     ADMIN = "admin"
+    SUPERADMIN = "superadmin"
 
 
 def require_role(*roles: UserRole):
     """Dependency to enforce role requirements on endpoints."""
-    async def check_role(current_user: dict):
+    from app.core.security import get_current_user
+
+    async def check_role(current_user: dict = Depends(get_current_user)):
         user_role = current_user.get("role", UserRole.USER)
-        if user_role not in roles:
+        allowed_roles = {role.value for role in roles}
+        if UserRole.ADMIN.value in allowed_roles:
+            allowed_roles.add(UserRole.SUPERADMIN.value)
+        if user_role not in allowed_roles:
             raise HTTPException(
                 status_code=403,
-                detail=f"Insufficient permissions. Required roles: {[r.value for r in roles]}"
+                detail=f"Insufficient permissions. Required roles: {sorted(allowed_roles)}"
             )
         return current_user
     

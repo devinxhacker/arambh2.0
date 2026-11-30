@@ -1,4 +1,5 @@
-import { ThumbsUp, ThumbsDown, ExternalLink, Bot, User } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ThumbsUp, ThumbsDown, ExternalLink, Bot, User, Volume2, VolumeX } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Message } from '../../store/chatStore'
@@ -12,6 +13,44 @@ interface Props {
 
 export function MessageBubble({ message, sessionId, index }: Props) {
   const isUser = message.role === 'user'
+  const [isSpeaking, setIsSpeaking] = useState(false)
+  const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null)
+  const speechAvailable = typeof window !== 'undefined'
+    && 'speechSynthesis' in window
+    && typeof SpeechSynthesisUtterance !== 'undefined'
+
+  useEffect(() => () => {
+    if (utteranceRef.current && typeof window !== 'undefined') {
+      window.speechSynthesis.cancel()
+    }
+  }, [])
+
+  const handleSpeak = () => {
+    if (!speechAvailable) return
+    if (isSpeaking) {
+      window.speechSynthesis.cancel()
+      utteranceRef.current = null
+      setIsSpeaking(false)
+      return
+    }
+
+    window.speechSynthesis.cancel()
+    const utterance = new SpeechSynthesisUtterance(message.content)
+    utterance.lang = message.language === 'hi' ? 'hi-IN'
+      : message.language === 'mr' ? 'mr-IN'
+        : 'en-IN'
+    utterance.onend = () => {
+      utteranceRef.current = null
+      setIsSpeaking(false)
+    }
+    utterance.onerror = () => {
+      utteranceRef.current = null
+      setIsSpeaking(false)
+    }
+    utteranceRef.current = utterance
+    window.speechSynthesis.speak(utterance)
+    setIsSpeaking(true)
+  }
 
   const handleFeedback = (helpful: boolean) => {
     chatAPI.feedback({ session_id: sessionId, message_index: index, was_helpful: helpful })
@@ -48,12 +87,14 @@ export function MessageBubble({ message, sessionId, index }: Props) {
                     {children}
                   </a>
                 ),
-                code: ({ children, inline }) =>
-                  inline ? (
-                    <code className="bg-slate-100 px-2 py-0.5 rounded font-mono text-xs">{children}</code>
-                  ) : (
-                    <code className="block bg-slate-100 p-2 rounded font-mono text-xs overflow-x-auto">{children}</code>
-                  ),
+                code: ({ children, className }) => (
+                  <code className={className
+                    ? 'block bg-slate-100 p-2 rounded font-mono text-xs overflow-x-auto'
+                    : 'bg-slate-100 px-2 py-0.5 rounded font-mono text-xs'
+                  }>
+                    {children}
+                  </code>
+                ),
                 table: ({ children }) => (
                   <table className="border-collapse w-full text-sm my-2">{children}</table>
                 ),
@@ -89,6 +130,16 @@ export function MessageBubble({ message, sessionId, index }: Props) {
           </div>
         )}
 
+        {!isUser && message.webSearchStatus && !['not_needed', 'disabled'].includes(message.webSearchStatus) && (
+          <p className="mt-2 text-xs text-slate-500">
+            {message.webSearchStatus === 'used' && 'Web search used'}
+            {message.webSearchStatus === 'no_results' && 'Web search returned no results'}
+            {message.webSearchStatus === 'unavailable' && 'Web search unavailable — configure TAVILY_API_KEY'}
+            {message.webSearchStatus === 'feature_disabled' && 'Web search is disabled in service configuration'}
+            {message.webSearchStatus === 'failed' && 'Web search failed'}
+          </p>
+        )}
+
         {/* Confidence */}
         {!isUser && message.confidence !== undefined && message.confidence < 0.5 && (
           <p className="mt-1 text-xs text-amber-600">
@@ -99,6 +150,15 @@ export function MessageBubble({ message, sessionId, index }: Props) {
         {/* Feedback */}
         {!isUser && !message.isStreaming && message.content && (
           <div className="flex gap-1 mt-1.5">
+            <button
+              onClick={handleSpeak}
+              disabled={!speechAvailable}
+              aria-label={isSpeaking ? 'Stop speaking' : 'Read answer aloud'}
+              title={speechAvailable ? (isSpeaking ? 'Stop speaking' : 'Read answer aloud') : 'Text-to-speech is not supported in this browser'}
+              className="p-1 text-slate-300 hover:text-primary-600 disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
+            >
+              {isSpeaking ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+            </button>
             <button
               onClick={() => handleFeedback(true)}
               title="Helpful"

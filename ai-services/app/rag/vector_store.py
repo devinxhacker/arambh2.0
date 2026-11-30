@@ -6,7 +6,7 @@ from qdrant_client import AsyncQdrantClient
 from qdrant_client.models import (
     Distance, VectorParams, PointStruct,
     Filter, FieldCondition, MatchValue,
-    FilterSelector, SparseVectorParams, SparseIndexParams,
+    FilterSelector, PointIdsList, SparseVectorParams, SparseIndexParams,
 )
 from typing import List, Dict, Any, Optional
 import logging, os, uuid
@@ -31,13 +31,13 @@ async def init_vector_store():
             collection_name=COLLECTION_NAME,
             vectors_config=VectorParams(size=EMBEDDING_DIM, distance=Distance.COSINE),
         )
-        for field in ("college_id", "doc_type", "source_url",
+        for field in ("college_id", "doc_type", "source_url", "source_file",
                       "admission_cycle", "source_type", "verification_status"):
             await _client.create_payload_index(COLLECTION_NAME, field, "keyword")
         logger.info(f"✅ Qdrant collection '{COLLECTION_NAME}' created")
     else:
         # Ensure temporal indexes exist (idempotent)
-        for field in ("admission_cycle", "source_type", "verification_status"):
+        for field in ("source_file", "admission_cycle", "source_type", "verification_status"):
             try:
                 await _client.create_payload_index(COLLECTION_NAME, field, "keyword")
             except Exception:
@@ -83,6 +83,130 @@ async def upsert_chunks(chunks: List[Dict[str, Any]]) -> int:
         ))
     await client.upsert(collection_name=COLLECTION_NAME, points=points)
     return len(points)
+
+
+def _source_filter(field: str, value: str) -> Filter:
+    return Filter(must=[FieldCondition(key=field, match=MatchValue(value=value))])
+
+
+async def replace_source_chunks(
+    chunks: List[Dict[str, Any]],
+    source_url: Optional[str] = None,
+    source_file: Optional[str] = None,
+) -> int:
+    """Upsert deterministic chunk IDs and remove stale chunks for a source."""
+    if bool(source_url) == bool(source_file):
+        raise ValueError("Provide exactly one source_url or source_file")
+    source_field, source_value = (
+        ("source_url", source_url) if source_url else ("source_file", source_file)
+    )
+    client = get_qdrant()
+    source_filter = _source_filter(source_field, source_value)
+    previous_ids = set()
+    offset = None
+    while True:
+        points, offset = await client.scroll(
+            collection_name=COLLECTION_NAME,
+            scroll_filter=source_filter,
+            limit=256,
+            offset=offset,
+            with_payload=False,
+            with_vectors=False,
+        )
+        previous_ids.update(str(point.id) for point in points)
+        if offset is None:
+            break
+
+    stable_ids = set()
+    for chunk in chunks:
+        chunk_id = str(uuid.uuid5(
+            uuid.NAMESPACE_URL,
+            f"arambh:{source_field}:{source_value}:{chunk.get('chunk_index', 0)}",
+        ))
+        chunk["id"] = chunk_id
+        stable_ids.add(chunk_id)
+
+    count = await upsert_chunks(chunks)
+    stale_ids = previous_ids - stable_ids
+    if stale_ids:
+        await client.delete(
+            collection_name=COLLECTION_NAME,
+            points_selector=PointIdsList(points=list(stale_ids)),
+        )
+    return count
+
+
+async def list_indexed_points(
+    limit: int = 100,
+    offset: Optional[str] = None,
+    college_id: Optional[str] = None,
+) -> tuple[List[Dict[str, Any]], Optional[str]]:
+    client = get_qdrant()
+    points, next_offset = await client.scroll(
+        collection_name=COLLECTION_NAME,
+        scroll_filter=_build_filter(college_id=college_id),
+        limit=limit,
+        offset=offset,
+        with_payload=True,
+        with_vectors=False,
+    )
+    return [
+        {"id": str(point.id), "payload": point.payload or {}}
+        for point in points
+    ], str(next_offset) if next_offset is not None else None
+
+
+async def update_indexed_point(point_id: str, text: str) -> bool:
+    client = get_qdrant()
+    points = await client.retrieve(
+        collection_name=COLLECTION_NAME,
+        ids=[point_id],
+        with_payload=True,
+        with_vectors=False,
+    )
+    if not points:
+        return False
+
+    from app.embeddings.embedding_service import embed_texts
+    point = points[0]
+    payload = dict(point.payload or {})
+    payload["text"] = text
+    await client.upsert(
+        collection_name=COLLECTION_NAME,
+        points=[PointStruct(
+            id=point.id,
+            vector=embed_texts([text])[0],
+            payload=payload,
+        )],
+    )
+    return True
+
+
+async def delete_indexed_source(source_url: Optional[str], source_file: Optional[str]) -> int:
+    if bool(source_url) == bool(source_file):
+        raise ValueError("Provide exactly one source_url or source_file")
+    field, value = ("source_url", source_url) if source_url else ("source_file", source_file)
+    client = get_qdrant()
+    point_ids = []
+    offset = None
+    while True:
+        points, offset = await client.scroll(
+            collection_name=COLLECTION_NAME,
+            scroll_filter=_source_filter(field, value),
+            limit=256,
+            offset=offset,
+            with_payload=False,
+            with_vectors=False,
+        )
+        point_ids.extend(point.id for point in points)
+        if offset is None:
+            break
+    if point_ids:
+        await client.delete(
+            collection_name=COLLECTION_NAME,
+            points_selector=PointIdsList(points=point_ids),
+        )
+    return len(point_ids)
 
 
 def _build_filter(

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, Check, X, FileText, Globe } from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
+import { adminAPI } from '../services/api'
 
 export default function AdminApprovalQueuePage() {
   const { user } = useAuth()
@@ -11,23 +12,22 @@ export default function AdminApprovalQueuePage() {
   const [selectedItem, setSelectedItem] = useState<string | null>(null)
   const [action, setAction] = useState<'approve' | 'reject'>('approve')
   const [notes, setNotes] = useState('')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
 
   useEffect(() => {
-    if (user?.role !== 'admin') {
-      navigate('/chat')
+    if (user?.role !== 'admin' && user?.role !== 'superadmin') {
+      navigate('/chat', { replace: true })
       return
     }
 
     const fetchQueue = async () => {
       try {
-        const response = await fetch('/api/admin/approval-queue', {
-          headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
-        })
-        if (!response.ok) throw new Error('Failed to fetch approval queue')
-        const data = await response.json()
-        setItems(data.queue || [])
+        const { data } = await adminAPI.getApprovalQueue()
+        setItems(data.approvals || [])
       } catch (error) {
         console.error(error)
+        setError('The approval queue could not be loaded.')
       } finally {
         setLoading(false)
       }
@@ -38,28 +38,22 @@ export default function AdminApprovalQueuePage() {
 
   const handleAction = async () => {
     if (!selectedItem) return
-
+    setSaving(true)
+    setError('')
     try {
-      const endpoint = action === 'approve' ? 'approve' : 'reject'
-      const response = await fetch(`/api/admin/approval-queue/${selectedItem}/${endpoint}`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${localStorage.getItem('token')}`,
-        },
-        body: JSON.stringify({ notes }),
-      })
-      if (response.ok) {
-        setItems(items.map(item =>
-          item.id === selectedItem
-            ? { ...item, status: action === 'approve' ? 'approved' : 'rejected' }
-            : item
-        ))
-        setSelectedItem(null)
-        setNotes('')
-      }
-    } catch (error) {
-      console.error(error)
+      await adminAPI.decideApproval(selectedItem, action, notes)
+      setItems(items.map(item =>
+        (item.id || item._id) === selectedItem
+          ? { ...item, status: action === 'approve' ? 'approved' : 'rejected' }
+          : item
+      ))
+      setSelectedItem(null)
+      setNotes('')
+    } catch (requestError: any) {
+      console.error(requestError)
+      setError(requestError.response?.data?.detail || 'The submission could not be processed.')
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -87,6 +81,7 @@ export default function AdminApprovalQueuePage() {
 
       {/* Content */}
       <main className="max-w-7xl mx-auto px-6 py-8">
+        {error && <div role="alert" className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>}
         {pendingItems.length === 0 ? (
           <div className="bg-white border border-slate-200 rounded-lg p-8 text-center">
             <p className="text-slate-600">No pending items in queue</p>
@@ -94,11 +89,11 @@ export default function AdminApprovalQueuePage() {
         ) : (
           <div className="space-y-4">
             {pendingItems.map(item => (
-              <div key={item.id} className="bg-white border border-slate-200 rounded-lg p-6">
+                <div key={item.id || item._id} className="bg-white border border-slate-200 rounded-lg p-6">
                 <div className="flex items-start justify-between mb-4">
                   <div className="flex items-start gap-4 flex-1">
                     <div className="mt-1">
-                      {item.data_type === 'document' ? (
+                      {(item.data_type === 'document' || item.file_path) ? (
                         <FileText className="w-5 h-5 text-blue-600" />
                       ) : (
                         <Globe className="w-5 h-5 text-green-600" />
@@ -110,10 +105,12 @@ export default function AdminApprovalQueuePage() {
                       <div className="flex items-center gap-4 mt-2 text-xs text-slate-500">
                         <span className="capitalize">{item.data_type}</span>
                         <span>•</span>
-                        <span>{item.college || 'N/A'}</span>
+                        <span>{item.college_name || item.college || 'N/A'}</span>
                         <span>•</span>
                         <span>{new Date(item.created_at).toLocaleDateString()}</span>
                       </div>
+                      {item.url && <a href={item.url} target="_blank" rel="noopener noreferrer" className="mt-3 inline-block break-all text-sm font-medium text-primary-700 hover:underline">{item.url}</a>}
+                      {item.original_filename && <p className="mt-3 text-sm text-slate-600">File: {item.original_filename}</p>}
                     </div>
                   </div>
                   <span className="inline-block px-3 py-1 bg-yellow-100 text-yellow-700 rounded-full text-xs font-semibold whitespace-nowrap ml-4">
@@ -123,7 +120,7 @@ export default function AdminApprovalQueuePage() {
                 <div className="flex gap-2">
                   <button
                     onClick={() => {
-                      setSelectedItem(item.id)
+                      setSelectedItem(item.id || item._id)
                       setAction('approve')
                     }}
                     className="flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors text-sm font-medium"
@@ -133,7 +130,7 @@ export default function AdminApprovalQueuePage() {
                   </button>
                   <button
                     onClick={() => {
-                      setSelectedItem(item.id)
+                      setSelectedItem(item.id || item._id)
                       setAction('reject')
                     }}
                     className="flex items-center gap-2 px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors text-sm font-medium"
@@ -173,13 +170,14 @@ export default function AdminApprovalQueuePage() {
                 </button>
                 <button
                   onClick={handleAction}
+                  disabled={saving}
                   className={`flex-1 px-4 py-2 text-white rounded-lg transition-colors ${
                     action === 'approve'
                       ? 'bg-green-600 hover:bg-green-700'
                       : 'bg-red-600 hover:bg-red-700'
                   }`}
                 >
-                  {action === 'approve' ? 'Approve' : 'Reject'}
+                  {saving ? 'Saving…' : action === 'approve' ? 'Approve & index' : 'Reject'}
                 </button>
               </div>
             </div>

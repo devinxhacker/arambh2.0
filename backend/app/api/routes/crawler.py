@@ -3,12 +3,14 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from typing import Optional
 import httpx
+import logging
 from app.core.security import get_current_admin
 from app.core.config import settings
 from app.core.database import get_collection
 from datetime import datetime
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 class CrawlRequest(BaseModel):
     url: str
@@ -29,12 +31,19 @@ async def start_crawl(req: CrawlRequest, current_user=Depends(get_current_admin)
     job_id = str(result.inserted_id)
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            await client.post(
+            response = await client.post(
                 f"{settings.CRAWLER_SERVICE_URL}/crawler/start",
-                json={"job_id": job_id, **req.dict()}
+                json={"job_id": job_id, **req.model_dump()},
+                headers={"X-Internal-Token": settings.JWT_SECRET_KEY},
             )
+            response.raise_for_status()
     except Exception as e:
-        pass
+        logger.exception("Failed to enqueue crawler job %s", job_id)
+        await col.update_one(
+            {"_id": result.inserted_id},
+            {"$set": {"status": "failed", "error_message": str(e)}},
+        )
+        raise HTTPException(status_code=502, detail="Crawler service could not accept the job") from e
     return {"job_id": job_id, "status": "pending"}
 
 @router.get("/jobs")

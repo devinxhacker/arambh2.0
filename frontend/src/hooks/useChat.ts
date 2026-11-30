@@ -57,6 +57,11 @@ export function useChat() {
       },
       (token) => updateLastMessage(token),
       (sources) => updateLastMessage('', false, sources),
+      (metadata) => updateLastMessage('', false, undefined, {
+        language: metadata.language,
+        usedWebSearch: metadata.used_web_search,
+        webSearchStatus: metadata.web_search_status,
+      }),
       () => {
         updateLastMessage('', true)
         setLoading(false)
@@ -79,6 +84,9 @@ export function useChat() {
         content: m.content,
         sources: m.sources,
         confidence: m.confidence,
+        language: m.language,
+        usedWebSearch: m.used_web_search,
+        webSearchStatus: m.web_search_status,
         timestamp: new Date(m.timestamp),
         isStreaming: false,
       }))

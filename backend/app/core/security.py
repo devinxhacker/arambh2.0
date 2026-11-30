@@ -58,14 +58,14 @@ async def get_current_user(token: str = Depends(oauth2_scheme)):
     if not user_id:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
     user = await UserRepository.get_by_id(user_id)
-    if not user:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    if not user or not user.get("is_active", True):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive")
     return user
 
 
 async def get_current_admin(current_user=Depends(get_current_user)):
     """FastAPI dependency — ensures user is admin."""
-    if current_user.get("role") != "admin":
+    if current_user.get("role") not in {"admin", "superadmin"}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Admin access required"

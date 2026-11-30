@@ -77,11 +77,12 @@ async def upload_document(
     result = await col.insert_one(doc)
     doc_id = str(result.inserted_id)
 
-    # Trigger AI ingestion asynchronously — forward temporal metadata
+    # Forward temporal metadata and reflect the actual indexing result.
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            await client.post(
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(
                 f"{settings.AI_SERVICE_URL}/ai/ingest",
+                headers={"X-Internal-Token": settings.JWT_SECRET_KEY},
                 json={
                     "document_id": doc_id,
                     "file_path": file_path,
@@ -97,13 +98,35 @@ async def upload_document(
                     "verification_status": verification_status,
                 }
             )
-    except Exception:
-        pass  # Background retry expected
+            response.raise_for_status()
+            ingestion = response.json()
+    except (httpx.HTTPError, ValueError) as e:
+        await col.update_one(
+            {"_id": result.inserted_id},
+            {"$set": {"status": "failed", "error_message": str(e)}},
+        )
+        raise HTTPException(
+            status_code=502,
+            detail="Document was uploaded, but indexing could not be completed.",
+        ) from e
+
+    if not isinstance(ingestion, dict) or ingestion.get("status") != "indexed":
+        error = (
+            ingestion.get("error", "AI service did not index the document")
+            if isinstance(ingestion, dict)
+            else "AI service returned an invalid indexing response"
+        )
+        await col.update_one(
+            {"_id": result.inserted_id},
+            {"$set": {"status": "failed", "error_message": error}},
+        )
+        raise HTTPException(status_code=502, detail=error)
 
     return {
         "document_id": doc_id,
-        "status": "pending",
-        "message": "Upload successful, indexing started",
+        "status": "indexed",
+        "chunk_count": ingestion.get("chunk_count", 0),
+        "message": "Document uploaded and indexed",
         "admission_cycle": admission_cycle,
         "source_type": source_type,
     }
@@ -122,9 +145,16 @@ async def list_documents(current_user=Depends(get_current_admin)):
 
 @router.get("/{doc_id}/status")
 async def get_document_status(doc_id: str, current_user=Depends(get_current_user)):
+    if not ObjectId.is_valid(doc_id):
+        raise HTTPException(status_code=400, detail="Invalid document ID")
+    role = current_user.get("role")
+    if role not in {"admin", "superadmin", "college_admin"}:
+        raise HTTPException(status_code=403, detail="Admin access required")
     col = get_collection("documents")
     doc = await col.find_one({"_id": ObjectId(doc_id)})
     if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    if role == "college_admin" and str(doc.get("college_id") or "") != str(current_user.get("college_id") or ""):
         raise HTTPException(status_code=404, detail="Document not found")
     return {
         "status": doc["status"],
@@ -132,3 +162,73 @@ async def get_document_status(doc_id: str, current_user=Depends(get_current_user
         "error": doc.get("error_message"),
         "temporal_metadata": doc.get("temporal_metadata", {}),
     }
+
+
+@router.post("/{doc_id}/reindex")
+async def reindex_document(doc_id: str, current_user=Depends(get_current_admin)):
+    if not ObjectId.is_valid(doc_id):
+        raise HTTPException(status_code=400, detail="Invalid document ID")
+    col = get_collection("documents")
+    doc = await col.find_one({"_id": ObjectId(doc_id)})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+
+    metadata = doc.get("temporal_metadata", {})
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(
+                f"{settings.AI_SERVICE_URL}/ai/ingest",
+                headers={"X-Internal-Token": settings.JWT_SECRET_KEY},
+                json={
+                    "document_id": doc_id,
+                    "file_path": doc["file_path"],
+                    "college_id": doc.get("college_id"),
+                    "college_name": doc.get("college_name"),
+                    "document_type": doc.get("document_type", "general"),
+                    **metadata,
+                },
+            )
+            response.raise_for_status()
+            ingestion = response.json()
+    except (httpx.HTTPError, ValueError) as e:
+        await col.update_one(
+            {"_id": ObjectId(doc_id)},
+            {"$set": {"status": "failed", "error_message": str(e)}},
+        )
+        raise HTTPException(status_code=502, detail="Document could not be reindexed") from e
+
+    if not isinstance(ingestion, dict) or ingestion.get("status") != "indexed":
+        error = ingestion.get("error", "AI service did not index the document") if isinstance(ingestion, dict) else "AI service returned an invalid response"
+        await col.update_one(
+            {"_id": ObjectId(doc_id)},
+            {"$set": {"status": "failed", "error_message": error}},
+        )
+        raise HTTPException(status_code=502, detail=error)
+    return {"status": "indexed", "chunk_count": ingestion.get("chunk_count", 0)}
+
+
+@router.delete("/{doc_id}")
+async def delete_document(doc_id: str, current_user=Depends(get_current_admin)):
+    if not ObjectId.is_valid(doc_id):
+        raise HTTPException(status_code=400, detail="Invalid document ID")
+    col = get_collection("documents")
+    doc = await col.find_one({"_id": ObjectId(doc_id)})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.delete(
+                f"{settings.AI_SERVICE_URL}/ai/admin/sources",
+                params={"source_file": doc.get("filename")},
+                headers={"X-Internal-Token": settings.JWT_SECRET_KEY},
+            )
+            response.raise_for_status()
+    except httpx.HTTPError as e:
+        raise HTTPException(status_code=502, detail="Document could not be removed from the knowledge index") from e
+
+    file_path = doc.get("file_path")
+    if file_path and os.path.exists(file_path):
+        os.remove(file_path)
+    await col.delete_one({"_id": ObjectId(doc_id)})
+    return {"message": "Document and indexed content removed"}

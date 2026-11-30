@@ -5,7 +5,7 @@ import logging
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 from bson import ObjectId
-from app.core.config import settings
+from app.core.database import get_collection
 
 logger = logging.getLogger(__name__)
 
@@ -16,9 +16,7 @@ class DataApprovalRepository:
     @staticmethod
     async def get_collection():
         """Get data approval queue collection."""
-        from app.db import get_db
-        db = await get_db()
-        return db[settings.MONGODB_DB_NAME]["data_approval_queue"]
+        return get_collection("data_approval_queue")
     
     @staticmethod
     async def create(approval_data: Dict[str, Any]) -> str:
@@ -73,11 +71,19 @@ class DataApprovalRepository:
             return []
     
     @staticmethod
-    async def get_by_college_admin(college_admin_id: str, skip: int = 0, limit: int = 50) -> List[Dict]:
+    async def get_by_college_admin(
+        college_admin_id: str,
+        skip: int = 0,
+        limit: int = 50,
+        status: Optional[str] = None,
+    ) -> List[Dict]:
         """Get approvals by college admin ID."""
         try:
             col = await DataApprovalRepository.get_collection()
-            return await col.find({"college_admin_id": ObjectId(college_admin_id)}) \
+            query: Dict[str, Any] = {"college_admin_id": ObjectId(college_admin_id)}
+            if status:
+                query["status"] = status
+            return await col.find(query) \
                 .skip(skip) \
                 .limit(limit) \
                 .sort("created_at", -1) \
@@ -85,6 +91,65 @@ class DataApprovalRepository:
         except Exception as e:
             logger.error(f"Failed to get admin approvals: {e}")
             return []
+
+    @staticmethod
+    async def count_by_college_admin(
+        college_admin_id: str,
+        status: Optional[str] = None,
+    ) -> int:
+        try:
+            col = await DataApprovalRepository.get_collection()
+            query: Dict[str, Any] = {"college_admin_id": ObjectId(college_admin_id)}
+            if status:
+                query["status"] = status
+            return await col.count_documents(query)
+        except Exception as e:
+            logger.error(f"Failed to count admin approvals: {e}")
+            return 0
+
+    @staticmethod
+    async def count_by_college(
+        college_id: str,
+        status: Optional[str] = None,
+    ) -> int:
+        col = await DataApprovalRepository.get_collection()
+        query: Dict[str, Any] = {"college_id": ObjectId(college_id)}
+        if status:
+            query["status"] = status
+        return await col.count_documents(query)
+
+    @staticmethod
+    async def update_unapproved_by_college(
+        submission_id: str,
+        college_id: str,
+        update_data: Dict[str, Any],
+    ) -> bool:
+        col = await DataApprovalRepository.get_collection()
+        result = await col.update_one(
+            {
+                "_id": ObjectId(submission_id),
+                "college_id": ObjectId(college_id),
+                "status": {"$in": ["pending", "rejected"]},
+            },
+            {"$set": {
+                **update_data,
+                "status": "pending",
+                "admin_notes": "",
+                "updated_at": datetime.utcnow(),
+            }},
+        )
+        return result.modified_count > 0
+
+    @staticmethod
+    async def delete_unapproved_by_college(submission_id: str, college_id: str) -> Optional[Dict]:
+        col = await DataApprovalRepository.get_collection()
+        return await col.find_one_and_delete(
+            {
+                "_id": ObjectId(submission_id),
+                "college_id": ObjectId(college_id),
+                "status": {"$in": ["pending", "rejected"]},
+            }
+        )
     
     @staticmethod
     async def get_all(skip: int = 0, limit: int = 50) -> List[Dict]:

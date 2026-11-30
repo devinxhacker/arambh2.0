@@ -76,14 +76,58 @@ export const collegesAPI = {
 // Admin
 export const adminAPI = {
   getStats: () => api.get('/analytics/stats'),
-  getUsers: () => api.get('/admin/users'),
+  getDashboard: () => api.get('/admin/dashboard'),
+  getUsers: (skip = 0, limit = 100) => api.get('/admin/users', { params: { skip, limit } }),
+  createUser: (data: { name: string; email: string; password: string; role: string; college_id?: string }) =>
+    api.post('/admin/users', data),
+  updateUser: (userId: string, data: { name: string; email: string; role: string; college_id?: string | null; is_active: boolean }) =>
+    api.put(`/admin/users/${userId}`, data),
   updateUserRole: (userId: string, role: string) =>
-    api.put(`/admin/users/${userId}/role`, null, { params: { role } }),
+    api.put(`/admin/users/${userId}/role`, { role }),
+  deactivateUser: (userId: string) => api.delete(`/admin/users/${userId}`),
+  getColleges: () => api.get('/admin/colleges'),
+  createCollege: (data: { name: string; city: string; state: string; website?: string; type: string }) =>
+    api.post('/admin/colleges', data),
+  deleteCollege: (collegeId: string) => api.delete(`/admin/colleges/${collegeId}`),
+  getCollegeAdminRequests: (status?: string) =>
+    api.get('/admin/college-admin-requests', { params: status ? { status } : undefined }),
+  decideCollegeAdminRequest: (requestId: string, decision: 'approve' | 'reject', admin_notes: string) =>
+    api.post(`/admin/college-admin-requests/${requestId}/${decision}`, { admin_notes }),
+  getApprovalQueue: (status?: string) =>
+    api.get('/admin/approval-queue', { params: status ? { status } : undefined }),
+  decideApproval: (approvalId: string, decision: 'approve' | 'reject', admin_notes: string) =>
+    api.post(`/admin/approval-queue/${approvalId}/${decision}`, { admin_notes }),
   getCrawlerJobs: () => api.get('/admin/crawler/jobs'),
-  startCrawl: (data: { url: string; college_id?: string }) => api.post('/crawler/start', data),
+  startCrawl: (data: { url: string; college_id?: string; max_depth?: number; max_pages?: number }) =>
+    api.post('/crawler/start', data),
   uploadDocument: (formData: FormData) =>
     api.post('/documents/upload', formData, { headers: { 'Content-Type': 'multipart/form-data' } }),
   getDocuments: () => api.get('/documents/'),
+  reindexDocument: (documentId: string) => api.post(`/documents/${documentId}/reindex`),
+  deleteDocument: (documentId: string) => api.delete(`/documents/${documentId}`),
+  getKnowledgePoints: (offset?: string | null, collegeId?: string) =>
+    api.get('/admin/knowledge', { params: { limit: 100, offset: offset || undefined, college_id: collegeId } }),
+  updateKnowledgePoint: (pointId: string, text: string) =>
+    api.put(`/admin/knowledge/points/${pointId}`, { text }),
+  deleteKnowledgeSource: (source: { source_url?: string; source_file?: string }) =>
+    api.delete('/admin/knowledge/sources', { params: source }),
+}
+
+export const collegeAdminAPI = {
+  getDashboard: () => api.get('/college-admin/dashboard'),
+  getSubmissions: (status?: string) =>
+    api.get('/college-admin/submissions', { params: status ? { status } : undefined }),
+  submitData: (formData: FormData) => api.post('/college-admin/upload-data', formData),
+  updateSubmission: (submissionId: string, data: { title: string; description: string; url?: string }) =>
+    api.put(`/college-admin/submissions/${submissionId}`, data),
+  deleteSubmission: (submissionId: string) => api.delete(`/college-admin/submissions/${submissionId}`),
+  getKnowledge: (offset?: string | null) =>
+    api.get('/college-admin/knowledge', { params: { limit: 100, offset: offset || undefined } }),
+}
+
+export const userAPI = {
+  requestCollegeAdmin: (data: { college_name: string; college_details: string }) =>
+    api.post('/user/request-college-admin', data),
 }
 
 // Streaming chat
@@ -98,6 +142,11 @@ export function streamChat(
   },
   onToken: (token: string) => void,
   onSources: (sources: any[]) => void,
+  onMetadata: (metadata: {
+    language?: string
+    used_web_search?: boolean
+    web_search_status?: string
+  }) => void,
   onDone: () => void,
   onError: (err: string) => void
 ) {
@@ -134,6 +183,7 @@ export function streamChat(
             const parsed = JSON.parse(data)
             if (parsed.type === 'token') onToken(parsed.content)
             else if (parsed.type === 'sources') onSources(parsed.sources)
+            else if (parsed.type === 'metadata') onMetadata(parsed)
             else if (parsed.type === 'agent_status') onToken(`\n\n⚙️ ${parsed.action}\n\n`)  // Stream status
             else if (parsed.error) onError(parsed.error)
           } catch {}

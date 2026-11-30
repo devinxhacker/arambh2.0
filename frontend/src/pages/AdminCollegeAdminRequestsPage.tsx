@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, Check, X } from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
+import { adminAPI } from '../services/api'
 
 export default function AdminCollegeAdminRequestsPage() {
   const { user } = useAuth()
@@ -11,23 +12,23 @@ export default function AdminCollegeAdminRequestsPage() {
   const [selectedRequest, setSelectedRequest] = useState<string | null>(null)
   const [action, setAction] = useState<'approve' | 'reject'>('approve')
   const [notes, setNotes] = useState('')
+  const [filter, setFilter] = useState<'pending' | 'all'>('pending')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
 
   useEffect(() => {
-    if (user?.role !== 'admin') {
-      navigate('/chat')
+    if (user?.role !== 'admin' && user?.role !== 'superadmin') {
+      navigate('/chat', { replace: true })
       return
     }
 
     const fetchRequests = async () => {
       try {
-        const response = await fetch('/api/admin/college-admin-requests', {
-          headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
-        })
-        if (!response.ok) throw new Error('Failed to fetch requests')
-        const data = await response.json()
+        const { data } = await adminAPI.getCollegeAdminRequests()
         setRequests(data.requests || [])
       } catch (error) {
         console.error(error)
+        setError('College admin requests could not be loaded.')
       } finally {
         setLoading(false)
       }
@@ -38,34 +39,30 @@ export default function AdminCollegeAdminRequestsPage() {
 
   const handleAction = async () => {
     if (!selectedRequest) return
-
+    setSaving(true)
+    setError('')
     try {
-      const endpoint = action === 'approve' ? 'approve' : 'reject'
-      const response = await fetch(`/api/admin/college-admin-requests/${selectedRequest}/${endpoint}`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${localStorage.getItem('token')}`,
-        },
-        body: JSON.stringify({ notes }),
-      })
-      if (response.ok) {
-        setRequests(requests.map(r =>
-          r.id === selectedRequest
-            ? { ...r, status: action === 'approve' ? 'approved' : 'rejected' }
-            : r
-        ))
-        setSelectedRequest(null)
-        setNotes('')
-      }
-    } catch (error) {
-      console.error(error)
+      await adminAPI.decideCollegeAdminRequest(selectedRequest, action, notes)
+      setRequests(requests.map(r =>
+        (r.id || r._id) === selectedRequest
+          ? { ...r, status: action === 'approve' ? 'approved' : 'rejected' }
+          : r
+      ))
+      setSelectedRequest(null)
+      setNotes('')
+    } catch (requestError: any) {
+      console.error(requestError)
+      setError(requestError.response?.data?.detail || 'The request could not be processed.')
+    } finally {
+      setSaving(false)
     }
   }
 
   if (loading) return <div className="flex items-center justify-center h-screen">Loading...</div>
 
-  const pendingRequests = requests.filter(r => r.status === 'pending')
+  const displayedRequests = filter === 'pending'
+    ? requests.filter(r => r.status === 'pending')
+    : requests
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -87,14 +84,22 @@ export default function AdminCollegeAdminRequestsPage() {
 
       {/* Content */}
       <main className="max-w-7xl mx-auto px-6 py-8">
-        {pendingRequests.length === 0 ? (
+        {error && <div role="alert" className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</div>}
+        <div className="mb-5 flex gap-2">
+          {(['pending', 'all'] as const).map(value => (
+            <button key={value} onClick={() => setFilter(value)} className={`rounded-lg px-4 py-2 text-sm font-medium ${filter === value ? 'bg-primary-700 text-white' : 'border border-slate-200 bg-white text-slate-600'}`}>
+              {value === 'pending' ? 'Pending' : 'All requests'}
+            </button>
+          ))}
+        </div>
+        {displayedRequests.length === 0 ? (
           <div className="bg-white border border-slate-200 rounded-lg p-8 text-center">
-            <p className="text-slate-600">No pending requests</p>
+            <p className="text-slate-600">{filter === 'pending' ? 'No pending requests' : 'No requests have been submitted'}</p>
           </div>
         ) : (
           <div className="space-y-4">
-            {pendingRequests.map(request => (
-              <div key={request.id} className="bg-white border border-slate-200 rounded-lg p-6">
+            {displayedRequests.map(request => (
+                <div key={request.id || request._id} className="bg-white border border-slate-200 rounded-lg p-6">
                 <div className="flex items-start justify-between mb-4">
                   <div>
                     <h3 className="font-semibold text-slate-900">{request.user_email}</h3>
@@ -105,10 +110,10 @@ export default function AdminCollegeAdminRequestsPage() {
                   </span>
                 </div>
                 <p className="text-sm text-slate-600 mb-4">{request.college_details}</p>
-                <div className="flex gap-2">
+                {request.status === 'pending' && <div className="flex gap-2">
                   <button
                     onClick={() => {
-                      setSelectedRequest(request.id)
+                      setSelectedRequest(request.id || request._id)
                       setAction('approve')
                     }}
                     className="flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors text-sm font-medium"
@@ -118,7 +123,7 @@ export default function AdminCollegeAdminRequestsPage() {
                   </button>
                   <button
                     onClick={() => {
-                      setSelectedRequest(request.id)
+                      setSelectedRequest(request.id || request._id)
                       setAction('reject')
                     }}
                     className="flex items-center gap-2 px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors text-sm font-medium"
@@ -126,7 +131,7 @@ export default function AdminCollegeAdminRequestsPage() {
                     <X className="w-4 h-4" />
                     Reject
                   </button>
-                </div>
+                </div>}
               </div>
             ))}
           </div>
@@ -158,13 +163,14 @@ export default function AdminCollegeAdminRequestsPage() {
                 </button>
                 <button
                   onClick={handleAction}
+                  disabled={saving}
                   className={`flex-1 px-4 py-2 text-white rounded-lg transition-colors ${
                     action === 'approve'
                       ? 'bg-green-600 hover:bg-green-700'
                       : 'bg-red-600 hover:bg-red-700'
                   }`}
                 >
-                  {action === 'approve' ? 'Approve' : 'Reject'}
+                  {saving ? 'Saving…' : action === 'approve' ? 'Approve' : 'Reject'}
                 </button>
               </div>
             </div>

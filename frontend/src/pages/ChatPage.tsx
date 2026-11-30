@@ -31,9 +31,9 @@ export default function ChatPage() {
   useEffect(() => { loadSessions(); newSession() }, [])
   useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages])
 
-  const handleSend = () => {
-    if (!input.trim()) return
-    sendMessage(input)
+  const handleSend = (message = input) => {
+    if (!message.trim()) return
+    sendMessage(message)
     setInput('')
   }
 
@@ -87,7 +87,7 @@ export default function ChatPage() {
                 {QUICK_QUESTIONS.map((q) => (
                   <button
                     key={q}
-                    onClick={() => { setInput(q); setTimeout(handleSend, 0) }}
+                    onClick={() => handleSend(q)}
                     className="text-left p-3.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-600 hover:border-primary-300 hover:bg-primary-50 hover:text-primary-700 transition-all"
                   >
                     {q}

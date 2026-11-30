@@ -36,7 +36,7 @@ class ArambhSpider:
             resp = await client.get(robots_url, timeout=10.0)
             self.robots.parse(resp.text.splitlines())
         except Exception:
-            pass  # No robots.txt — proceed
+            self.robots.parse([])  # No robots.txt — proceed
 
     def can_fetch(self, url: str) -> bool:
         return self.robots.can_fetch(USER_AGENT, url)
@@ -177,21 +177,32 @@ async def crawl_site(
 
     # Send pages to AI service for indexing
     indexed = 0
+    index_errors = []
     async with httpx.AsyncClient(timeout=60.0) as client:
         for page in pages:
-            if page.get("type") == "pdf":
-                continue  # Handle PDFs separately
-            if not page.get("text"):
+            if page.get("type") != "pdf" and not page.get("text"):
                 continue
             try:
                 resp = await client.post(
                     f"{os.getenv('AI_SERVICE_URL', 'http://ai-services:8001')}/ai/ingest/url",
-                    params={"url": page["url"], "college_id": college_id},
+                    json={
+                        "url": page["url"],
+                        "college_id": college_id,
+                        "text": page.get("text"),
+                    },
+                    headers={"X-Internal-Token": os.getenv("JWT_SECRET_KEY", "")},
                 )
-                if resp.status_code == 200:
+                resp.raise_for_status()
+                result = resp.json()
+                if result.get("status") == "indexed" and result.get("chunk_count", 0) > 0:
                     indexed += 1
+                else:
+                    index_errors.append(
+                        f"{page['url']}: {result.get('error', 'No chunks indexed')}"
+                    )
             except Exception as e:
                 logger.warning(f"Failed to index {page['url']}: {e}")
+                index_errors.append(f"{page['url']}: {e}")
 
     # Mark job complete
     try:
@@ -202,13 +213,19 @@ async def crawl_site(
         await db.crawler_jobs.update_one(
             {"_id": ObjectId(job_id)},
             {"$set": {
-                "status": "completed",
+                "status": "failed" if index_errors else "completed",
                 "pages_crawled": len(pages),
                 "pages_indexed": indexed,
                 "completed_at": datetime.utcnow(),
+                **({"error_message": "; ".join(index_errors)} if index_errors else {}),
             }}
         )
         mongo_client.close()
     except Exception:
         pass
-    return {"pages_crawled": len(pages), "pages_indexed": indexed}
+    return {
+        "status": "failed" if index_errors else "completed",
+        "pages_crawled": len(pages),
+        "pages_indexed": indexed,
+        "errors": index_errors,
+    }

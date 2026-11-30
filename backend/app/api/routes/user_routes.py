@@ -8,6 +8,7 @@ from bson import ObjectId
 
 from app.core.security import get_current_user
 from app.repositories.college_admin_request_repository import CollegeAdminRequestRepository
+from app.repositories.college_repository import CollegeRepository
 from app.repositories.user_repository import UserRepository
 
 router = APIRouter()
@@ -30,7 +31,9 @@ async def request_college_admin_role(
         
         # Check if already has college admin role or pending request
         existing = await CollegeAdminRequestRepository.get_by_user_id(user_id)
-        if existing:
+        if current_user.get("role") == "college_admin" or (
+            existing and existing.get("status") in {"pending", "approved"}
+        ):
             raise HTTPException(status_code=400, detail="Request already exists")
         
         # Create request
@@ -44,12 +47,15 @@ async def request_college_admin_role(
             "created_at": datetime.utcnow(),
             "updated_at": datetime.utcnow(),
         }
+        college = await CollegeRepository.search_by_name(form.college_name)
+        if college:
+            request_data["college_id"] = ObjectId(college["_id"])
         
         result = await CollegeAdminRequestRepository.create(request_data)
         
         return {
             "message": "College admin request submitted",
-            "request_id": str(result.inserted_id),
+            "request_id": result,
             "status": "pending",
         }
     except HTTPException:

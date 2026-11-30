@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, Plus, Trash2 } from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
+import { adminAPI } from '../services/api'
 
 export default function AdminCollegesPage() {
   const { user } = useAuth()
@@ -9,7 +10,7 @@ export default function AdminCollegesPage() {
   const [colleges, setColleges] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [showForm, setShowForm] = useState(false)
-  const [formData, setFormData] = useState({ name: '', city: '', state: '', website: '', type: '' })
+  const [formData, setFormData] = useState({ name: '', city: '', state: '', website: '', type: 'engineering' })
 
   useEffect(() => {
     if (user?.role !== 'admin') {
@@ -19,11 +20,7 @@ export default function AdminCollegesPage() {
 
     const fetchColleges = async () => {
       try {
-        const response = await fetch('/api/admin/colleges', {
-          headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
-        })
-        if (!response.ok) throw new Error('Failed to fetch colleges')
-        const data = await response.json()
+        const { data } = await adminAPI.getColleges()
         setColleges(data.colleges || [])
       } catch (error) {
         console.error(error)
@@ -37,20 +34,11 @@ export default function AdminCollegesPage() {
 
   const handleAddCollege = async () => {
     try {
-      const response = await fetch('/api/admin/colleges', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${localStorage.getItem('token')}`,
-        },
-        body: JSON.stringify(formData),
-      })
-      if (response.ok) {
-        const newCollege = await response.json()
-        setColleges([...colleges, newCollege])
-        setFormData({ name: '', city: '', state: '', website: '', type: '' })
-        setShowForm(false)
-      }
+      await adminAPI.createCollege(formData)
+      const { data } = await adminAPI.getColleges()
+      setColleges(data.colleges || [])
+      setFormData({ name: '', city: '', state: '', website: '', type: 'engineering' })
+      setShowForm(false)
     } catch (error) {
       console.error(error)
     }
@@ -58,13 +46,8 @@ export default function AdminCollegesPage() {
 
   const handleDeleteCollege = async (collegeId: string) => {
     try {
-      const response = await fetch(`/api/admin/colleges/${collegeId}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
-      })
-      if (response.ok) {
-        setColleges(colleges.filter(c => c.id !== collegeId))
-      }
+      await adminAPI.deleteCollege(collegeId)
+      setColleges(colleges.filter(c => (c.id || c._id) !== collegeId))
     } catch (error) {
       console.error(error)
     }
@@ -103,15 +86,15 @@ export default function AdminCollegesPage() {
       <main className="max-w-7xl mx-auto px-6 py-8">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {colleges.map(college => (
-            <div key={college.id} className="bg-white border border-slate-200 rounded-lg p-6 hover:shadow-md transition-shadow">
+            <div key={college.id || college._id} className="bg-white border border-slate-200 rounded-lg p-6 hover:shadow-md transition-shadow">
               <h3 className="font-semibold text-slate-900 mb-2">{college.name}</h3>
               <div className="space-y-1 text-sm text-slate-600 mb-4">
-                <p>{college.city}, {college.state}</p>
-                {college.website && <p className="text-primary-600 truncate">{college.website}</p>}
-                <p className="text-xs text-slate-500">{college.type || 'N/A'}</p>
+                <p>{college.location?.city || college.city}, {college.location?.state || college.state}</p>
+                {college.website && <a href={college.website} target="_blank" rel="noreferrer" className="block text-primary-600 truncate">{college.website}</a>}
+                <p className="text-xs text-slate-500">{college.college_type || college.type || 'N/A'}</p>
               </div>
               <button
-                onClick={() => handleDeleteCollege(college.id)}
+                onClick={() => handleDeleteCollege(college.id || college._id)}
                 className="w-full flex items-center justify-center gap-2 px-3 py-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
               >
                 <Trash2 className="w-4 h-4" />
@@ -161,9 +144,9 @@ export default function AdminCollegesPage() {
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
                 >
                   <option value="">Select Type</option>
-                  <option value="government">Government</option>
-                  <option value="private">Private</option>
-                  <option value="deemed">Deemed</option>
+                  <option value="engineering">Engineering</option>
+                  <option value="polytechnic">Polytechnic</option>
+                  <option value="management">Management</option>
                 </select>
               </div>
               <div className="flex gap-3 mt-6">

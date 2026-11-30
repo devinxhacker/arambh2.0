@@ -1,4 +1,4 @@
-import { Plus, MessageSquare, Trash2, Settings, LogOut } from 'lucide-react'
+import { Plus, MessageSquare, Trash2, Settings, LogOut, Building2 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { Session } from '../../store/chatStore'
 
@@ -79,10 +79,18 @@ export function SessionSidebar({
         <div className="flex gap-1">
           {(userRole === 'admin' || userRole === 'superadmin') && (
             <button
-              onClick={() => navigate('/admin')}
+              onClick={() => navigate('/admin/dashboard')}
               className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 text-white/50 hover:bg-white/10 hover:text-white rounded-lg text-xs transition-colors"
             >
               <Settings className="w-3.5 h-3.5" /> Admin
+            </button>
+          )}
+          {userRole === 'college_admin' && (
+            <button
+              onClick={() => navigate('/college-admin/dashboard')}
+              className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 text-white/50 hover:bg-white/10 hover:text-white rounded-lg text-xs transition-colors"
+            >
+              <Building2 className="w-3.5 h-3.5" /> College
             </button>
           )}
           <button

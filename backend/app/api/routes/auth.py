@@ -108,8 +108,8 @@ async def refresh_token(refresh_token: str):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token revoked")
 
     user = await UserRepository.get_by_id(user_id)
-    if not user:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    if not user or not user.get("is_active", True):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive")
 
     new_access_token = create_access_token({"sub": user_id, "role": user.get("role", "user")})
     return {"access_token": new_access_token, "token_type": "bearer"}

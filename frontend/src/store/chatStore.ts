@@ -6,6 +6,9 @@ export interface Message {
   content: string
   sources?: Source[]
   confidence?: number
+  language?: string
+  usedWebSearch?: boolean
+  webSearchStatus?: string
   timestamp: Date
   isStreaming?: boolean
 }
@@ -34,7 +37,12 @@ interface ChatState {
   enableRag: boolean           // NEW: RAG tool toggle
   enableWebSearch: boolean     // NEW: Web search tool toggle
   addMessage: (msg: Message) => void
-  updateLastMessage: (content: string, done?: boolean, sources?: Source[]) => void
+  updateLastMessage: (
+    content: string,
+    done?: boolean,
+    sources?: Source[],
+    metadata?: Pick<Message, 'language' | 'usedWebSearch' | 'webSearchStatus'>,
+  ) => void
   setLoading: (v: boolean) => void
   setSession: (id: string) => void
   clearMessages: () => void
@@ -51,17 +59,17 @@ export const useChatStore = create<ChatState>((set) => ({
   currentSessionId: null,
   isLoading: false,
   collegeFilter: null,
-  language: 'en',
+  language: 'auto',
   enableRag: true,                                     // NEW: Default enabled
   enableWebSearch: true,                               // NEW: Default enabled
   addMessage: (msg) => set((s) => ({ messages: [...s.messages, msg] })),
-  updateLastMessage: (content, done = false, sources) =>
+  updateLastMessage: (content, done = false, sources, metadata) =>
     set((s) => {
       const msgs = [...s.messages]
       const last = msgs[msgs.length - 1]
       if (last && last.role === 'assistant') {
         msgs[msgs.length - 1] = {
-          ...last, content: last.content + content,
+          ...last, ...metadata, content: last.content + content,
           isStreaming: !done,
           sources: sources || last.sources,
         }

@@ -1,135 +1,158 @@
-import { useState, useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { FileUp, Eye, LogOut } from 'lucide-react'
+import {
+  ArrowUpRight, Building2, CheckCircle2, Clock3, FileCheck2, FileUp, LogOut, RefreshCw,
+} from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
+import { collegeAdminAPI } from '../services/api'
 import { StatsCard } from '../components/admin/StatsCard'
+
+interface Submission {
+  id: string
+  title: string
+  description?: string
+  status: string
+  created_at?: string
+}
+
+interface DashboardData {
+  college: { name: string; city?: string; state?: string }
+  stats: {
+    pending_approvals: number
+    approved_submissions: number
+    rejected_submissions: number
+    total_submissions: number
+  }
+  recent_submissions: Submission[]
+}
 
 export default function CollegeAdminDashboardPage() {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
-  const [dashboardData, setDashboardData] = useState<any>(null)
+  const [dashboard, setDashboard] = useState<DashboardData | null>(null)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  const loadDashboard = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const { data } = await collegeAdminAPI.getDashboard()
+      setDashboard(data)
+    } catch (requestError) {
+      console.error(requestError)
+      setError('We could not load your college workspace. Please retry in a moment.')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
 
   useEffect(() => {
     if (user?.role !== 'college_admin') {
-      navigate('/chat')
+      navigate('/chat', { replace: true })
       return
     }
-
-    const fetchDashboard = async () => {
-      try {
-        const response = await fetch('/api/college-admin/dashboard', {
-          headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
-        })
-        if (!response.ok) throw new Error('Failed to fetch dashboard')
-        const data = await response.json()
-        setDashboardData(data)
-      } catch (error) {
-        console.error(error)
-      } finally {
-        setLoading(false)
-      }
-    }
-
-    fetchDashboard()
-  }, [user, navigate])
+    void loadDashboard()
+  }, [user?.role, navigate, loadDashboard])
 
   const handleLogout = async () => {
     await logout()
     navigate('/login')
   }
 
-  if (loading) return <div className="flex items-center justify-center h-screen">Loading...</div>
+  const stats = dashboard?.stats
 
   return (
     <div className="min-h-screen bg-slate-50">
-      {/* Header */}
-      <header className="bg-white border-b border-slate-200 px-6 py-4">
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900">College Admin Portal</h1>
-            <p className="text-sm text-slate-500 mt-1">{dashboardData?.college?.name}</p>
+      <header className="border-b border-slate-200/80 bg-white">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:px-8">
+          <div className="flex items-center gap-3">
+            <div className="brand-mark">अ</div>
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary-700">College workspace</p>
+              <h1 className="font-display text-lg font-bold text-slate-950">Dashboard</h1>
+            </div>
           </div>
-          <button
-            onClick={handleLogout}
-            className="flex items-center gap-2 px-4 py-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors"
-          >
-            <LogOut className="w-4 h-4" />
-            Logout
-          </button>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={loadDashboard} className="icon-button" aria-label="Refresh dashboard">
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+            <button type="button" onClick={handleLogout} className="btn-secondary !px-3 !py-2">
+              <LogOut className="h-4 w-4" />
+              <span className="hidden sm:inline">Sign out</span>
+            </button>
+          </div>
         </div>
       </header>
 
-      {/* Content */}
-      <main className="max-w-7xl mx-auto px-6 py-8">
-        {/* Stats */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
-          <StatsCard
-            icon={FileUp}
-            label="Pending Approvals"
-            value={dashboardData?.stats?.pending_approvals || 0}
-            color="yellow"
-          />
-          <StatsCard
-            icon={Eye}
-            label="Approved"
-            value={dashboardData?.stats?.approved_submissions || 0}
-            color="green"
-          />
-          <StatsCard
-            icon={Eye}
-            label="Rejected"
-            value={dashboardData?.stats?.rejected_submissions || 0}
-            color="red"
-          />
-        </div>
-
-        {/* Navigation */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
-          <button
-            onClick={() => navigate('/college-admin/upload')}
-            className="p-6 bg-white border border-slate-200 rounded-lg hover:border-primary-300 hover:shadow-md transition-all text-left"
-          >
-            <FileUp className="w-8 h-8 text-primary-600 mb-2" />
-            <h3 className="font-semibold text-slate-900">Upload Data</h3>
-            <p className="text-sm text-slate-500 mt-1">Submit documents or web pages for approval</p>
+      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+        <section className="mb-8 flex flex-col justify-between gap-5 rounded-3xl bg-gradient-to-br from-primary-950 via-primary-900 to-indigo-800 px-6 py-7 text-white shadow-soft sm:px-8 sm:py-9 md:flex-row md:items-end">
+          <div>
+            <p className="mb-2 flex items-center gap-2 text-sm font-medium text-blue-200">
+              <Building2 className="h-4 w-4" />
+              {dashboard?.college?.city
+                ? `${dashboard.college.city}${dashboard.college.state ? `, ${dashboard.college.state}` : ''}`
+                : 'Your institution'}
+            </p>
+            <h2 className="font-display text-2xl font-bold sm:text-3xl">
+              {dashboard?.college?.name || 'Welcome to your workspace'}
+            </h2>
+            <p className="mt-2 max-w-xl text-sm leading-6 text-slate-300">
+              Share verified college information and track each submission through review.
+            </p>
+          </div>
+          <button type="button" onClick={() => navigate('/college-admin/upload')} className="btn-light">
+            Submit college data
+            <ArrowUpRight className="h-4 w-4" />
           </button>
+        </section>
 
-          <button
-            onClick={() => navigate('/college-admin/submissions')}
-            className="p-6 bg-white border border-slate-200 rounded-lg hover:border-primary-300 hover:shadow-md transition-all text-left"
-          >
-            <Eye className="w-8 h-8 text-primary-600 mb-2" />
-            <h3 className="font-semibold text-slate-900">View Submissions</h3>
-            <p className="text-sm text-slate-500 mt-1">Track your submissions and approvals</p>
-          </button>
-        </div>
+        {error && (
+          <div role="alert" className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+            <span>{error}</span>
+            <button type="button" onClick={loadDashboard} className="font-semibold underline underline-offset-2">Retry</button>
+          </div>
+        )}
 
-        {/* Recent Activity */}
-        <div className="bg-white border border-slate-200 rounded-lg p-6">
-          <h2 className="text-lg font-semibold text-slate-900 mb-4">Recent Submissions</h2>
-          {dashboardData?.recent_submissions && dashboardData.recent_submissions.length > 0 ? (
-            <div className="space-y-3">
-              {dashboardData.recent_submissions.map((item: any) => (
-                <div key={item.id} className="flex items-center justify-between p-3 bg-slate-50 rounded-lg">
-                  <div>
-                    <p className="font-medium text-slate-900">{item.title}</p>
-                    <p className="text-xs text-slate-500 mt-1">{item.description?.substring(0, 100)}</p>
+        <section aria-label="Submission statistics" className="mb-9 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <StatsCard icon={FileCheck2} label="Total submissions" value={loading ? '—' : stats?.total_submissions ?? 0} color="text-primary-700" />
+          <StatsCard icon={Clock3} label="Awaiting review" value={loading ? '—' : stats?.pending_approvals ?? 0} color="text-amber-700" />
+          <StatsCard icon={CheckCircle2} label="Approved" value={loading ? '—' : stats?.approved_submissions ?? 0} color="text-emerald-700" />
+          <StatsCard icon={FileUp} label="Needs attention" value={loading ? '—' : stats?.rejected_submissions ?? 0} color="text-rose-700" subtitle="Rejected submissions" />
+        </section>
+
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-card sm:p-6">
+          <div className="mb-5 flex items-center justify-between gap-3">
+            <div>
+              <p className="eyebrow">Activity</p>
+              <h2 className="mt-1 font-display text-lg font-bold text-slate-950">Recent submissions</h2>
+            </div>
+            <button type="button" onClick={() => navigate('/college-admin/submissions')} className="btn-secondary">
+              View all
+              <ArrowUpRight className="h-4 w-4" />
+            </button>
+          </div>
+          {loading ? (
+            <p className="py-8 text-center text-sm text-slate-500">Loading your submissions…</p>
+          ) : dashboard?.recent_submissions?.length ? (
+            <div className="divide-y divide-slate-100">
+              {dashboard.recent_submissions.map((submission) => (
+                <div key={submission.id} className="flex flex-col gap-2 py-4 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-slate-900">{submission.title}</p>
+                    <p className="mt-1 line-clamp-1 text-xs text-slate-500">{submission.description || 'No description provided'}</p>
                   </div>
-                  <span className={`inline-block px-3 py-1 rounded-full text-xs font-semibold ${
-                    item.status === 'pending' ? 'bg-yellow-100 text-yellow-700' :
-                    item.status === 'approved' ? 'bg-green-100 text-green-700' :
-                    'bg-red-100 text-red-700'
-                  }`}>
-                    {item.status}
-                  </span>
+                  <span className={`status-pill status-${submission.status}`}>{submission.status}</span>
                 </div>
               ))}
             </div>
           ) : (
-            <p className="text-slate-500 text-sm">No recent submissions</p>
+            <div className="rounded-xl bg-slate-50 px-4 py-8 text-center">
+              <p className="text-sm font-medium text-slate-700">No submissions yet</p>
+              <p className="mt-1 text-sm text-slate-500">Upload a document or official webpage to get started.</p>
+            </div>
           )}
-        </div>
+        </section>
       </main>
     </div>
   )

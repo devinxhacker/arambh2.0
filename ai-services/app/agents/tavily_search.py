@@ -13,6 +13,11 @@ logger = logging.getLogger(__name__)
 TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "")
 TAVILY_API_URL = "https://api.tavily.com/search"
 
+
+def tavily_search_configured() -> bool:
+    return bool(TAVILY_API_KEY)
+
+
 # Domain authority for credibility scoring
 DOMAIN_AUTHORITY = {
     "aicte-india.org": 1.0,
@@ -45,8 +50,7 @@ async def tavily_web_search(
     if not enable_web_search:
         return []
     
-    if not TAVILY_API_KEY:
-        logger.warning("TAVILY_API_KEY not set, web search disabled")
+    if not tavily_search_configured():
         return []
     
     try:
@@ -127,11 +131,11 @@ async def tavily_web_search(
             return formatted_results
             
     except httpx.HTTPStatusError as e:
-        logger.error(f"Tavily API error: {e.response.status_code} - {e.response.text}")
-        return []
+        logger.error("Tavily API returned HTTP %s", e.response.status_code)
+        raise RuntimeError(f"Tavily search failed with HTTP {e.response.status_code}") from e
     except Exception as e:
-        logger.error(f"Tavily search failed: {e}")
-        return []
+        logger.error("Tavily search request failed: %s", e)
+        raise RuntimeError("Tavily search request failed") from e
 
 
 def compute_credibility(domain: str, url: str, relevance_score: float) -> float:

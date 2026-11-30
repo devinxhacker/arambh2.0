@@ -9,12 +9,16 @@ logger = logging.getLogger(__name__)
 LANG_NAMES = {"en": "English", "hi": "Hindi", "mr": "Marathi"}
 
 
+def language_name(language: str) -> str:
+    return LANG_NAMES.get(language, "English")
+
+
 async def translate_text(text: str, target_language: str, source_language: str = "en") -> str:
     """Translate text to target language using LLM."""
-    if target_language == source_language or target_language == "en":
+    if target_language == source_language:
         return text
 
-    lang_name = LANG_NAMES.get(target_language, target_language)
+    lang_name = language_name(target_language)
     prompt = TRANSLATION_PROMPT.format(target_language=lang_name, text=text)
 
     try:

@@ -44,16 +44,38 @@ class UserRepository:
 
     @classmethod
     async def list_users(cls, skip=0, limit=50) -> list:
-        cursor = cls._col().find({}, {"hashed_password": 0}).skip(skip).limit(limit)
+        cursor = cls._col().find(
+            {},
+            {"hashed_password": 0, "password_hash": 0},
+        ).skip(skip).limit(limit)
         users = []
         async for u in cursor:
             u["_id"] = str(u["_id"])
+            u["id"] = u["_id"]
+            if u.get("college_id") is not None:
+                u["college_id"] = str(u["college_id"])
             users.append(u)
         return users
 
     @classmethod
+    async def get_all_users(cls, skip=0, limit=50) -> list:
+        return await cls.list_users(skip=skip, limit=limit)
+
+    @classmethod
     async def count(cls) -> int:
         return await cls._col().count_documents({})
+
+    @classmethod
+    async def count_total(cls) -> int:
+        return await cls.count()
+
+    @classmethod
+    async def update(cls, user_id: str, update_data: Dict[str, Any]) -> bool:
+        result = await cls._col().update_one(
+            {"_id": ObjectId(user_id)},
+            {"$set": update_data},
+        )
+        return result.matched_count > 0
 
     @classmethod
     async def update_role(cls, user_id: str, role: str):

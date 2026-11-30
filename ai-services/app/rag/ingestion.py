@@ -74,7 +74,7 @@ async def ingest_file(
     Qdrant can later filter by admission_cycle for temporally-aware retrieval.
     """
     from app.rag.chunker import chunk_text
-    from app.rag.vector_store import upsert_chunks
+    from app.rag.vector_store import replace_source_chunks
     from app.rag.ingestion import extract_text_from_file
 
     logger.info(f"Ingesting file: {file_path} (cycle={admission_cycle}, source_type={source_type})")
@@ -99,9 +99,14 @@ async def ingest_file(
         "source_type": source_type,
         "verification_status": verification_status,
     })
+    if not chunks:
+        return {"status": "failed", "error": "No indexable text extracted", "chunk_count": 0}
 
     # Upsert to vector store
-    count = await upsert_chunks(chunks)
+    count = await replace_source_chunks(
+        chunks,
+        source_file=os.path.basename(file_path),
+    )
 
     # Update document status in MongoDB
     try:
@@ -138,6 +143,7 @@ async def ingest_url(
     url: str,
     college_id: Optional[str] = None,
     college_name: Optional[str] = None,
+    text: Optional[str] = None,
     # Stage 1: Temporal metadata fields
     admission_cycle: Optional[str] = None,
     source_type: str = "webpage",
@@ -147,17 +153,29 @@ async def ingest_url(
 
     Stage 1: Propagates temporal metadata to chunked content.
     """
-    import httpx
     from app.rag.chunker import chunk_text
-    from app.rag.vector_store import upsert_chunks
-    import trafilatura
+    from app.rag.vector_store import replace_source_chunks
 
-    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
-        response = await client.get(url, headers={"User-Agent": "ArambhBot/1.0"})
-        response.raise_for_status()
-        html = response.text
+    if text is None:
+        from urllib.parse import urlparse
+        import httpx
+        import trafilatura
 
-    text = trafilatura.extract(html, include_tables=True, include_links=False) or ""
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
+            response = await client.get(url, headers={"User-Agent": "ArambhBot/1.0"})
+            response.raise_for_status()
+            content_type = response.headers.get("content-type", "").lower()
+            is_pdf = "application/pdf" in content_type or urlparse(url).path.lower().endswith(".pdf")
+            if is_pdf:
+                from io import BytesIO
+                from pypdf import PdfReader
+
+                reader = PdfReader(BytesIO(response.content))
+                text = "\n\n".join(page.extract_text() or "" for page in reader.pages)
+            else:
+                text = trafilatura.extract(
+                    response.text, include_tables=True, include_links=False
+                ) or ""
     if not text.strip():
         return {"status": "failed", "error": "No text extracted from URL"}
 
@@ -172,5 +190,8 @@ async def ingest_url(
         "source_type": source_type,
         "verification_status": verification_status,
     })
-    count = await upsert_chunks(chunks)
+    if not chunks:
+        return {"status": "failed", "error": "No indexable text extracted from URL", "chunk_count": 0}
+
+    count = await replace_source_chunks(chunks, source_url=url)
     return {"status": "indexed", "chunk_count": count, "url": url}
