@@ -144,9 +144,9 @@ async def list_indexed_points(
     client = get_qdrant()
     points, next_offset = await client.scroll(
         collection_name=COLLECTION_NAME,
-        scroll_filter=_build_filter(college_id=college_id),
+        scroll_filter=_build_filter(college_id=college_id or None),
         limit=limit,
-        offset=offset,
+        offset=offset or None,
         with_payload=True,
         with_vectors=False,
     )

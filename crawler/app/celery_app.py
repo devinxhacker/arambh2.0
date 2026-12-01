@@ -24,37 +24,79 @@ celery_app.conf.update(
     },
 )
 
-@celery_app.task(name="app.celery_app.crawl_task", bind=True, max_retries=3)
-def crawl_task(self, job_id: str, url: str, college_id=None, max_depth=3, max_pages=100):
+@celery_app.task(
+    name="app.celery_app.crawl_task",
+    bind=True,
+    max_retries=3,
+    retry_backoff=True,
+    retry_backoff_max=900,
+    retry_jitter=True,
+)
+def crawl_task(
+    self,
+    job_id: str,
+    url: str,
+    college_id=None,
+    max_depth=int(os.getenv("CRAWLER_MAX_DEPTH", "3")),
+    max_pages=int(os.getenv("CRAWLER_MAX_PAGES_PER_SITE", "100")),
+):
     """Celery task wrapping the async crawl_site function."""
     import asyncio
     try:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
         from app.spider import crawl_site
-        result = loop.run_until_complete(
+        return asyncio.run(
             crawl_site(job_id=job_id, url=url, college_id=college_id, max_depth=max_depth, max_pages=max_pages)
         )
-        loop.close()
-        return result
     except Exception as exc:
-        raise self.retry(exc=exc, countdown=60)
+        raise self.retry(exc=exc)
 
 
 @celery_app.task(name="app.celery_app.scheduled_crawl")
 def scheduled_crawl():
     """Scheduled task to re-crawl all registered college URLs."""
-    import asyncio, motor.motor_asyncio, os
+    import asyncio
+    from datetime import datetime
+    import motor.motor_asyncio
+
     async def _run():
-        client = motor.motor_asyncio.AsyncIOMotorClient(os.getenv("MONGODB_URL", ""))
-        db = client[os.getenv("MONGODB_DB_NAME", "arambh")]
-        colleges = await db.colleges.find({"website": {"$exists": True}}).to_list(100)
-        client.close()
-        for college in colleges:
-            if college.get("website"):
-                crawl_task.delay(
-                    job_id=str(college["_id"]) + "_sched",
-                    url=college["website"],
-                    college_id=str(college["_id"]),
-                )
+        mongo_url = os.getenv("MONGODB_URL")
+        if not mongo_url:
+            raise RuntimeError("MONGODB_URL is not configured for scheduled crawls")
+        client = motor.motor_asyncio.AsyncIOMotorClient(mongo_url)
+        try:
+            db = client[os.getenv("MONGODB_DB_NAME", "arambh")]
+            colleges = await db.colleges.find(
+                {"website": {"$type": "string", "$ne": ""}}
+            ).to_list(100)
+            for college in colleges:
+                job = {
+                    "url": college["website"],
+                    "college_id": str(college["_id"]),
+                    "job_type": "scheduled",
+                    "status": "pending",
+                    "pages_crawled": 0,
+                    "pages_indexed": 0,
+                    "created_at": datetime.utcnow(),
+                }
+                result = await db.crawler_jobs.insert_one(job)
+                job_id = str(result.inserted_id)
+                try:
+                    crawl_task.delay(
+                        job_id=job_id,
+                        url=college["website"],
+                        college_id=str(college["_id"]),
+                    )
+                except Exception as exc:
+                    await db.crawler_jobs.update_one(
+                        {"_id": result.inserted_id},
+                        {"$set": {
+                            "status": "failed",
+                            "error_message": f"Could not enqueue scheduled crawl: {exc}",
+                            "completed_at": datetime.utcnow(),
+                        }},
+                    )
+                    raise
+        finally:
+            client.close()
+
     asyncio.run(_run())

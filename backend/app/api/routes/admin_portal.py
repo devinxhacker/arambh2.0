@@ -666,10 +666,15 @@ async def list_knowledge_points(
     college_id: Optional[str] = None,
     current_user=Depends(require_role(UserRole.ADMIN)),
 ):
+    params = {"limit": limit}
+    if offset:
+        params["offset"] = offset
+    if college_id:
+        params["college_id"] = college_id
     return await _call_ai_admin(
         "GET",
         "/ai/admin/points",
-        params={"limit": limit, "offset": offset, "college_id": college_id},
+        params=params,
     )
 
 

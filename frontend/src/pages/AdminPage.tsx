@@ -375,9 +375,12 @@ export default function AdminPage() {
                       <td className="px-4 py-3">
                         <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${
                           j.status === 'completed' ? 'bg-green-100 text-green-700' :
+                          j.status === 'completed_with_errors' ? 'bg-amber-100 text-amber-700' :
                           j.status === 'running' ? 'bg-blue-100 text-blue-700' :
                           j.status === 'failed' ? 'bg-red-100 text-red-700' : 'bg-slate-100 text-slate-700'
-                        }`}>{j.status}</span>
+                        }`} title={j.error_message || undefined}>
+                          {j.status === 'completed_with_errors' ? 'Partial' : j.status}
+                        </span>
                       </td>
                       <td className="px-4 py-3 text-slate-500">{j.pages_crawled}</td>
                       <td className="px-4 py-3 text-slate-500">{j.pages_indexed}</td>

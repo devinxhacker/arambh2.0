@@ -17,11 +17,12 @@ export interface College {
 export interface CrawlJob {
   _id: string
   url: string
-  status: 'pending' | 'running' | 'completed' | 'failed'
+  status: 'pending' | 'running' | 'completed' | 'completed_with_errors' | 'failed'
   pages_crawled: number
   pages_indexed: number
   created_at: string
   completed_at?: string
+  error_message?: string
 }
 
 export interface Document {

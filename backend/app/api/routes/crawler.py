@@ -1,13 +1,15 @@
 """Crawler trigger routes."""
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from typing import Optional
 import httpx
 import logging
+import os
 from app.core.security import get_current_admin
 from app.core.config import settings
 from app.core.database import get_collection
 from datetime import datetime
+from urllib.parse import urlparse
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -16,8 +18,30 @@ class CrawlRequest(BaseModel):
     url: str
     college_id: Optional[str] = None
     job_type: str = "full"
-    max_depth: int = 3
-    max_pages: int = 100
+    max_depth: int = Field(default=int(os.getenv("CRAWLER_MAX_DEPTH", "3")), ge=0, le=8)
+    max_pages: int = Field(
+        default=int(os.getenv("CRAWLER_MAX_PAGES_PER_SITE", "100")),
+        ge=1,
+        le=1000,
+    )
+
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, value: str) -> str:
+        value = value.strip()
+        try:
+            parsed = urlparse(value)
+            _ = parsed.port
+        except ValueError as exc:
+            raise ValueError("URL must be an absolute HTTP or HTTPS URL") from exc
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+        ):
+            raise ValueError("URL must be an absolute HTTP or HTTPS URL without credentials")
+        return value
 
 @router.post("/start")
 async def start_crawl(req: CrawlRequest, current_user=Depends(get_current_admin)):
